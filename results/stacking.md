@@ -27,3 +27,5 @@ Log for the nvfp4-in-loop run: train_share1_2from1_nvfp4.log
 | 900 steps, moby (#2) | 0.0157 | 93.40% | 27.06 | 13% lower KL |
 | 900 steps + q8_0 (44.3% KV) | 0.0159 | 93.46% | 27.07 | |
 | 900 steps + nvfp4 (23.4% KV) | 0.0225 | 91.78% | 27.30 | |
+| + LoRA on MLP of shared layer (#5), 300 steps | 0.0174 | 93.07% | 27.07 | marginal |
+| LoRA rank 64, lr 2e-3 (#10), 300 steps | 0.0175 | 93.14% | 27.11 | marginal |

@@ -119,6 +119,7 @@ def main():
     ap.add_argument("--eval-windows", type=int, default=2)
     ap.add_argument("--lora-rank", type=int, default=0, help="LoRA on q_proj/o_proj of the shared layers (0 = off)")
     ap.add_argument("--src-lora", action="store_true", help="also LoRA the source layers' k_proj/v_proj (needs --lora-rank)")
+    ap.add_argument("--mlp-lora", action="store_true", help="also LoRA the MLP (gate/up/down) of the shared layers' decoder layers")
     ap.add_argument("--adapter", default="linear", choices=["linear", "mlp"])
     ap.add_argument("--fmt", default="none", help="fake-quantize the stored K/V (kvq_eval format, e.g. nvfp4, q8_0); STE in training")
     ap.add_argument("--load", help="adapter checkpoint written by --save")
@@ -175,6 +176,13 @@ def main():
             params += [p for n, p in lora[str(o)].named_parameters() if n.endswith((".A", ".B"))]
     for m in src_mods:
         params += [m.A, m.B]
+    if a.mlp_lora:
+        for o in shared:
+            dec = next(m for m in model.modules() if getattr(m, "self_attn", None) is kv.layers[o])
+            for nm in ("gate_proj", "up_proj", "down_proj"):
+                setattr(dec.mlp, nm, LoRALinear(getattr(dec.mlp, nm), a.lora_rank, 2 * a.lora_rank).to(dev))
+            lora[f"m{o}"] = torch.nn.ModuleList([getattr(dec.mlp, nm) for nm in ("gate_proj", "up_proj", "down_proj")])
+            params += [p for n, p in lora[f"m{o}"].named_parameters() if n.endswith((".A", ".B"))]
     print(f"src-lora layers: {len(src_mods) // 2}")
     print(f"plan {a.plan}: K-shared {shared_k}, V-shared {shared_v}, {a.adapter} adapters, dim {dim}, "
           f"params {sum(p.numel() for p in params)/1e6:.2f}M, KV size {100 * ke.kv_size_fraction(cfg, kv.n, bits[a.fmt]):.1f}% fmt {a.fmt}")
