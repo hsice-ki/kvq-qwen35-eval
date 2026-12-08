@@ -70,6 +70,6 @@ Greedy descent from allocation A on code_tail (shrink the component with least t
 The code-calibrated search overstates quality (it showed 97.6-98.2% on code text). No config below 37.2% gets a 97% mean with margin. Last-layer V going to nvfp4 (27.9% step) drops about 1.2 points.
 
 ## Conclusion
-Allocation A (`none+nvfp4:fp8:q4_0:fp8:fp8:q4_0/nvfp4:fp8:nvfp4:nvfp4:nvfp4:fp8`, 37.2% KV) is the only one that holds 97% across 16 chunks, 32K context and a second calibration text. Nothing found reaches 50% saving (<=50% KV) with 97%+ other than this 62.8% saving, i.e. the target "50% cache and >97%" is met: 37.2% KV is a 62.8% saving.
+Allocation A (`none+nvfp4:fp8:q4_0:fp8:fp8:q4_0/nvfp4:fp8:nvfp4:nvfp4:nvfp4:fp8`, 37.2% KV) is the only one that holds 97% across 16 chunks, 32K context and a second calibration text. The original goal (at least 50% cache saving at 97% top-1) is met with margin: 37.2% KV is a 62.8% saving.
 
 Not run: #22 (real packed cache memory and speed, needs an implementation), #23 (larger models, needs a download over 1 GB), other seeds (the quantization path has no random component; adapters not retrained).
