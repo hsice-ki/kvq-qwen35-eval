@@ -145,7 +145,7 @@ def main():
     fmt_list = a.fmt.split(",")
     if len(fmt_list) > 1 and not a.eval_only:
         raise SystemExit("a comma list of formats needs --eval-only")
-    names = {x for f in fmt_list for x in f.split("/")} - {"none"}
+    names = {x for f in fmt_list for x in f.replace(":", "/").split("/")} - {"none"}
     if names:
         import kvq_eval
         for x in names:
@@ -211,7 +211,7 @@ def main():
     if a.eval_only:
         for f, c in zip(fmt_list, cfgs):
             r = evaluate(model, kv, c, none_cfg, ev_ids, Wf)
-            size = 100 * ke.kv_size_fraction(c, kv.n, (bits[c["fmt"]], bits[c["fmt_v"]]))
+            size = 100 * ke.kv_size_fraction(c, kv.n, tuple([bits[x] for x in v] if isinstance(v, list) else bits[v] for v in (c["fmt"], c["fmt_v"])))
             print(f"EVAL-ONLY plan {a.plan} fmt {f} size {size:.1f}% KL {r['kl']:.4f} top1 {100*r['top1']:.2f}% "
                   f"PPL {torch.exp(torch.tensor(r['nll_q'])):.2f}", flush=True)
         return

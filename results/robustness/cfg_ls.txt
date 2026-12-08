@@ -1,0 +1,1 @@
+none+nvfp4:fp8:q4_0:fp8:fp8:q4_0/nvfp4:nvfp4:nvfp4:nvfp4:nvfp4:fp8,none+nvfp4:fp8:q4_0:nvfp4:fp8:q4_0/nvfp4:nvfp4:nvfp4:nvfp4:mxfp4:fp8,none+nvfp4:nvfp4:q4_0:nvfp4:fp8:q4_0/nvfp4:nvfp4:nvfp4:nvfp4:mxfp4:fp8,none+nvfp4:nvfp4:q4_0:nvfp4:q4_0:q4_0/nvfp4:mxfp4:nvfp4:nvfp4:mxfp4:fp8,none+nvfp4:nvfp4:q4_0:nvfp4:q4_0:q4_0/nvfp4:mxfp4:nvfp4:nvfp4:mxfp4:nvfp4

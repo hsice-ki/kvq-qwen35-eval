@@ -1,0 +1,42 @@
+Loading weights:   0%|          | 0/320 [00:00<?, ?it/s]Loading weights: 100%|██████████| 320/320 [00:00<00:00, 4700.24it/s]
+[transformers] Token indices sequence length is longer than the specified maximum sequence length for this model (315943 > 262144). Running this sequence through the model will result in indexing errors
+~/Desktop/kvq/venv/lib/python3.14/site-packages/triton/knobs.py:504: UserWarning: TRITON_DEFAULT_FP_FUSION is unset: defaulting to FP fusion ENABLED for backward compatibility in Triton 3.9. The default will change to DISABLED in Triton 3.10; set TRITON_DEFAULT_FP_FUSION=1 to keep fusion enabled or =0 to adopt the new default early and silence this warning.
+  warn_once(FP_FUSION_DEFAULT_WARNING)
+attention layers with a KV cache: 6 (model layers [3, 7, 11, 15, 19, 23])  device=cuda dtype=bfloat16
+window 1/4 done (99s)
+window 2/4 done (184s)
+window 3/4 done (270s)
+window 4/4 done (356s)
+
+config                  KV size        KL  KL first1/4  KL last1/4     top1  PPL norm PPL shared
+none+nvfp4/fp8            39.1%   0.00323      0.00271     0.00373   96.51%    31.399     31.477
+none+nvfp4/nvfp4          28.1%   0.00752      0.00710     0.00806   94.39%    31.399     31.660
+none+nvfp4:fp8:q4_0:fp8:fp8:q4_0/nvfp4:fp8:nvfp4:nvfp4:nvfp4:fp8    37.2%   0.00214      0.00204     0.00230   97.12%    31.399     31.446
+none+nvfp4:nvfp4:nvfp4:nvfp4:fp8:q4_0/q4_0:nvfp4:nvfp4:q4_0:nvfp4:fp8    31.8%   0.00344      0.00303     0.00379   96.26%    31.399     31.533
+none+nvfp4:nvfp4:q4_0:fp8:fp8:q4_0/q4_0:nvfp4:nvfp4:nvfp4:nvfp4:fp8    33.6%   0.00296      0.00264     0.00326   96.55%    31.399     31.507
+none+fp8:nvfp4:nvfp4:fp8:fp8:q4_0/q4_0:nvfp4:nvfp4:nvfp4:nvfp4:fp8    35.4%   0.00258      0.00232     0.00280   96.84%    31.399     31.481
+
+Can a linear map recover it? held-out R^2 (source -> target), 'as-is' = copy the source unchanged
+src->tgt    K lin  K as-is   V lin  V as-is
+  0->1      0.510   -1.733   0.468   -2.967
+  0->2      0.258   -1.377   0.320   -2.432
+  0->3      0.274   -1.443   0.538   -1.362
+  0->4      0.490   -2.056   0.535   -1.350
+  0->5      0.548   -1.761   0.518  -13.273
+  1->2      0.621   -1.473   0.637   -1.520
+  1->3      0.600   -1.561   0.667   -0.949
+  1->4      0.684   -1.982   0.488   -1.063
+  1->5      0.643   -1.904   0.517  -13.146
+  2->3      0.756   -1.692   0.613   -0.969
+  2->4      0.729   -2.207   0.312   -1.107
+  2->5      0.642   -2.271   0.418  -13.178
+  3->4      0.804   -2.222   0.745   -1.478
+  3->5      0.702   -2.237   0.706  -13.641
+  4->5      0.844   -1.952   0.799  -14.667
+
+* Lowest damage: none+nvfp4:fp8:q4_0:fp8:fp8:q4_0/nvfp4:fp8:nvfp4:nvfp4:nvfp4:fp8 (KL 0.00214, cache 37.2% of normal).
+* Highest damage: none+nvfp4/nvfp4 (KL 0.00752).
+* Plans under 0.01 KL with no training: none+nvfp4/fp8 (39% cache), none+nvfp4/nvfp4 (28% cache), none+nvfp4:fp8:q4_0:fp8:fp8:q4_0/nvfp4:fp8:nvfp4:nvfp4:nvfp4:fp8 (37% cache), none+nvfp4:nvfp4:nvfp4:nvfp4:fp8:q4_0/q4_0:nvfp4:nvfp4:q4_0:nvfp4:fp8 (32% cache), none+nvfp4:nvfp4:q4_0:fp8:fp8:q4_0/q4_0:nvfp4:nvfp4:nvfp4:nvfp4:fp8 (34% cache), none+fp8:nvfp4:nvfp4:fp8:fp8:q4_0/q4_0:nvfp4:nvfp4:nvfp4:nvfp4:fp8 (35% cache)
+* Adjacent layers, held-out R^2 of a fitted linear map (K / V): 0->1: 0.51 / 0.47; 1->2: 0.62 / 0.64; 2->3: 0.76 / 0.61; 3->4: 0.80 / 0.75; 4->5: 0.84 / 0.80.
+
+report written to long32k_moby.md
