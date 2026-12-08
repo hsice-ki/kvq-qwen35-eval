@@ -136,6 +136,7 @@ class KVShare:
         self.kstore, self.vstore = {}, {}
         self.pre_k, self.vraw = {}, {}
         self.prestore = {}  # pre-RoPE K of each layer that owns its cache
+        self.adapt_v = None  # optional {layer ordinal: module}: maps source V to the shared layer's V
         self.adapt = None   # optional {layer ordinal: module}: maps source pre-RoPE K to the shared layer's K
         mod = sys.modules[type(layers[0]).__module__]
         if not hasattr(mod, "apply_rotary_pos_emb"):
@@ -183,6 +184,8 @@ class KVShare:
                 out = self.fmts[self.fmt](output)
                 self.vstore[o] = out
                 return out
+            if self.adapt_v is not None and o in self.adapt_v:
+                return self.adapt_v[o](self.vstore[root])
             return self.vstore[root]
         return hook
 

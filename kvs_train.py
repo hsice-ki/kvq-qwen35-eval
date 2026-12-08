@@ -19,18 +19,35 @@ from torch.utils.checkpoint import checkpoint
 import kvs_eval as ke
 
 
-class KAdapter(torch.nn.Module):
-    def __init__(self, dim):
+class Adapter(torch.nn.Module):
+    """Maps a source layer's K (pre-RoPE, [B,H,T,D]) or V ([B,T,H*D]) to the shared layer's.
+    linear: identity-initialised linear map. mlp: the same plus a zero-initialised residual MLP."""
+
+    def __init__(self, dim, kind="linear"):
         super().__init__()
         self.lin = torch.nn.Linear(dim, dim, dtype=torch.float32)
         with torch.no_grad():
             self.lin.weight.copy_(torch.eye(dim))
             self.lin.bias.zero_()
+        self.mlp = None
+        if kind == "mlp":
+            self.mlp = torch.nn.Sequential(torch.nn.Linear(dim, 2 * dim), torch.nn.GELU(), torch.nn.Linear(2 * dim, dim))
+            torch.nn.init.zeros_(self.mlp[2].weight)
+            torch.nn.init.zeros_(self.mlp[2].bias)
 
-    def forward(self, k):  # k: [B, H, T, D]
-        B, H, T, D = k.shape
-        x = k.transpose(1, 2).reshape(B, T, H * D).float()
-        return self.lin(x).to(k.dtype).reshape(B, T, H, D).transpose(1, 2)
+    def forward(self, t):
+        four = t.dim() == 4
+        if four:
+            B, H, T, D = t.shape
+            x = t.transpose(1, 2).reshape(B, T, H * D)
+        else:
+            x = t
+        x = x.float()
+        y = self.lin(x)
+        if self.mlp is not None:
+            y = y + self.mlp(x)
+        y = y.to(t.dtype)
+        return y.reshape(B, T, H, D).transpose(1, 2) if four else y
 
 
 class LoRALinear(torch.nn.Module):
@@ -101,6 +118,7 @@ def main():
     ap.add_argument("--eval-len", type=int, default=8192)
     ap.add_argument("--eval-windows", type=int, default=2)
     ap.add_argument("--lora-rank", type=int, default=0, help="LoRA on q_proj/o_proj of the shared layers (0 = off)")
+    ap.add_argument("--adapter", default="linear", choices=["linear", "mlp"])
     ap.add_argument("--save", default="kvs_adapter.pt")
     a = ap.parse_args()
 
@@ -119,13 +137,15 @@ def main():
 
     kv = ke.KVShare(model, {"none": lambda x: x})
     cfg, none_cfg = ke.parse_config(a.plan, kv.n), ke.parse_config("none", kv.n)
-    shared = [o for o in range(kv.n) if cfg["src_k"][o] != o]
-    attn = kv.layers[0]
-    dim = model.config.text_config.num_key_value_heads * model.config.text_config.head_dim \
-        if hasattr(model.config, "text_config") else model.config.num_key_value_heads * model.config.head_dim
-    kv.adapt = torch.nn.ModuleDict({str(o): KAdapter(dim) for o in shared}).to(dev)
-    kv.adapt = {o: kv.adapt[str(o)] for o in shared}  # ordinal-keyed view
-    params = [p for m in kv.adapt.values() for p in m.parameters()]
+    shared_k = [o for o in range(kv.n) if cfg["src_k"][o] != o]
+    shared_v = [o for o in range(kv.n) if cfg["src_v"][o] != o]
+    shared = sorted(set(shared_k + shared_v))
+    cfgm = model.config.text_config if hasattr(model.config, "text_config") else model.config
+    dim = cfgm.num_key_value_heads * cfgm.head_dim
+    kv.adapt = {o: Adapter(dim, a.adapter).to(dev) for o in shared_k}
+    kv.adapt_v = {o: Adapter(dim, a.adapter).to(dev) for o in shared_v}
+    mods = list(kv.adapt.values()) + list(kv.adapt_v.values())
+    params = [p for m in mods for p in m.parameters()]
     lora = {}
     if a.lora_rank:
         for o in shared:
@@ -134,7 +154,8 @@ def main():
             at.o_proj = LoRALinear(at.o_proj, a.lora_rank, 2 * a.lora_rank).to(dev)
             lora[str(o)] = torch.nn.ModuleList([at.q_proj, at.o_proj])
             params += [p for n, p in lora[str(o)].named_parameters() if n.endswith((".A", ".B"))]
-    print(f"plan {a.plan}: shared layers {shared}, adapter dim {dim}, params {sum(p.numel() for p in params)/1e6:.2f}M")
+    print(f"plan {a.plan}: K-shared {shared_k}, V-shared {shared_v}, {a.adapter} adapters, dim {dim}, "
+          f"params {sum(p.numel() for p in params)/1e6:.2f}M, KV size {100 * ke.kv_size_fraction(cfg, kv.n, 16):.1f}%")
     opt = torch.optim.AdamW(params, lr=a.lr, weight_decay=0.0)
     sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, a.steps)
     Wb = model.get_output_embeddings().weight.detach()
@@ -168,6 +189,7 @@ def main():
             print(f"step {step+1}/{a.steps} loss {run:.4f} {time.time()-t0:.0f}s maxmem {torch.cuda.max_memory_allocated()/2**30:.1f}GB", flush=True)
 
     torch.save({"adapt": {str(o): m.state_dict() for o, m in kv.adapt.items()},
+                "adapt_v": {str(o): m.state_dict() for o, m in kv.adapt_v.items()},
                 "lora": {k: {n: p for n, p in m.state_dict().items() if n.endswith((".A", ".B"))} for k, m in lora.items()}}, a.save)
     after = evaluate(model, kv, cfg, none_cfg, ev_ids, Wf)
     print(f"AFTER: KL {after['kl']:.4f} top1 {100*after['top1']:.2f}% PPL {torch.exp(torch.tensor(after['nll_q'])):.2f} "
