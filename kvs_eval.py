@@ -99,18 +99,22 @@ def parse_config(cfg, n):
             raise ValueError(f"'@{what}' must be @k or @v")
     root = resolve_plan(rest, n)
     ident = list(range(n))
+    fk, fv = (fmt or "none").split("/") if fmt and "/" in fmt else ((fmt or "none"),) * 2  # '+K/V' = separate formats
     return {
         "label": cfg,
         "src_k": root if "k" in what else ident,
         "src_v": root if "v" in what else ident,
-        "fmt": fmt or "none",
+        "fmt": fk,
+        "fmt_v": fv,
     }
 
 
 def kv_size_fraction(c, n, bits):
+    """bits: one number for K and V, or a (K bits, V bits) pair."""
+    bk, bv = bits if isinstance(bits, tuple) else (bits, bits)
     own_k = sum(1 for i in range(n) if c["src_k"][i] == i)
     own_v = sum(1 for i in range(n) if c["src_v"][i] == i)
-    return (own_k + own_v) / (2 * n) * bits / 16.0
+    return (own_k * bk + own_v * bv) / (2 * n) / 16.0
 
 
 # --------------------------------------------------------------------------- hooks
@@ -129,7 +133,7 @@ class KVShare:
         self.ordinal = {m.layer_idx: i for i, m in enumerate(layers)}
         self.fmts = fmts
         self.src_k = self.src_v = list(range(self.n))
-        self.fmt = "none"
+        self.fmt = self.fmt_v = "none"
         self.record = False
         self.cur = None
         self.calls = 0
@@ -181,7 +185,7 @@ class KVShare:
                 self.vraw[o] = output.detach()
             root = self.src_v[o]
             if root == o:
-                out = self.fmts[self.fmt](output)
+                out = self.fmts[self.fmt_v](output)
                 self.vstore[o] = out
                 return out
             if self.adapt_v is not None and o in self.adapt_v:
@@ -191,6 +195,7 @@ class KVShare:
 
     def set(self, c):
         self.src_k, self.src_v, self.fmt = c["src_k"], c["src_v"], c["fmt"]
+        self.fmt_v = c.get("fmt_v", c["fmt"])
         self.kstore.clear()
         self.vstore.clear()
         self.prestore.clear()
@@ -330,6 +335,9 @@ def selftest():
     check(c["src_k"] == [0, 0, 2, 2, 4, 4] and c["src_v"] == list(range(6)) and c["fmt"] == "nvfp4", "parse @k+fmt")
     check(abs(kv_size_fraction(parse_config("pair", 6), 6, 16) - 0.5) < 1e-9, "pair keeps half the cache")
     check(abs(kv_size_fraction(parse_config("pair@k", 6), 6, 16) - 0.75) < 1e-9, "pair@k keeps 3/4")
+    c2 = parse_config("none+q8_0/nvfp4", 6)
+    check(c2["fmt"] == "q8_0" and c2["fmt_v"] == "nvfp4", "parse +K/V")
+    check(abs(kv_size_fraction(c2, 6, (8.5, 4.5)) - (8.5 + 4.5) / 32) < 1e-9, "size with K/V formats")
     check(abs(kv_size_fraction(parse_config("pair+nvfp4", 6), 6, 4.5) - 0.5 * 4.5 / 16) < 1e-9, "size with fmt")
 
     torch.manual_seed(0)
@@ -447,16 +455,18 @@ def main():
     configs = []
     for c in names:
         cfg = parse_config(c, n)
-        if cfg["fmt"] not in fmts:
-            sys.exit(f"unknown format '{cfg['fmt']}'; choose from {list(fmts)}")
+        for f in (cfg["fmt"], cfg["fmt_v"]):
+            if f not in fmts:
+                sys.exit(f"unknown format '{f}'; choose from {list(fmts)}")
         if args.sweep and c.replace("-", "").isdigit():
             moved = [i for i in range(n) if int(c.split("-")[i]) != i]
             if len(moved) == 1:
                 cfg["label"] = f"layer {moved[0]} <- layer {c.split('-')[moved[0]]}"
         configs.append(cfg)
     for cfg in configs:
-        if cfg["fmt"] not in BITS:
-            sys.exit(f"no bit size known for format {cfg['fmt']}")
+        for f in (cfg["fmt"], cfg["fmt_v"]):
+            if f not in BITS:
+                sys.exit(f"no bit size known for format {f}")
 
     W = model.get_output_embeddings().weight.detach().float()
     keys = ("kl", "kl_q1", "kl_q4", "top1", "nll_r", "nll_q")
@@ -488,7 +498,7 @@ def main():
     rows = []
     for cfg, s in zip(configs, sums):
         rows.append({
-            "label": cfg["label"], "size": kv_size_fraction(cfg, n, BITS[cfg["fmt"]]),
+            "label": cfg["label"], "size": kv_size_fraction(cfg, n, (BITS[cfg["fmt"]], BITS[cfg["fmt_v"]])),
             "kl": s["kl"], "kl_q1": s["kl_q1"], "kl_q4": s["kl_q4"], "top1": s["top1"],
             "ppl_r": float(torch.exp(torch.tensor(s["nll_r"]))), "ppl_q": float(torch.exp(torch.tensor(s["nll_q"]))),
         })
