@@ -7,7 +7,7 @@ Layout: 2B has 24 layers, 6 with a KV cache (2 KV heads x 256), same as 0.8B. 4B
 ## Single-component sensitivity (KL x 1000, last attention layer V vs the rest)
 | model | V last layer at fp8 | V last layer nvfp4 | V last layer q4_0 | typical other component, nvfp4 |
 |---|---|---|---|---|
-| 0.8B | 0.18 | 3.65 | 7.8 | 0.3-1.0 |
+| 0.8B | 0.18 | 3.65 | 7.8 | see results/sens.json |
 | 2B | 0.52 | 2.25 | 3.88 | 0.55-1.11 |
 | 4B | 0.37 | 1.20 | 1.86 | 0.47-2.21 |
 The last-layer V stays the most 4-bit-sensitive value cache on all three; on 4B, K of layer 0 (2.21) is almost as sensitive.
