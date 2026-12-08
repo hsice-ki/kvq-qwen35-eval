@@ -16,3 +16,14 @@ KL is against the unquantized, unshared bf16 model. Sharing uses K+V adapters an
 | pair2 trained, + nvfp4 | 18.8% | 0.0688 | 88.02% | 28.10 |
 
 Log for the nvfp4-in-loop run: train_share1_2from1_nvfp4.log
+
+## Iteration 1 (issue #13): improving the 2<-1 share, 8x1024 tokens/step, K+V adapters + LoRA r16 on q/o
+
+| run | KL | top-1 | PPL | notes |
+|---|---|---|---|---|
+| 300 steps, moby (baseline) | 0.0180 | 93.04% | 27.14 | |
+| + source-layer LoRA (#9) | 0.0181 | 92.96% | 27.08 | no gain |
+| 300 steps, mixed text (moby + code + docs, #6) | 0.0181 | 92.76% | 27.15 | no gain |
+| 900 steps, moby (#2) | 0.0157 | 93.40% | 27.06 | 13% lower KL |
+| 900 steps + q8_0 (44.3% KV) | 0.0159 | 93.46% | 27.07 | |
+| 900 steps + nvfp4 (23.4% KV) | 0.0225 | 91.78% | 27.30 | |

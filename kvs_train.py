@@ -118,6 +118,7 @@ def main():
     ap.add_argument("--eval-len", type=int, default=8192)
     ap.add_argument("--eval-windows", type=int, default=2)
     ap.add_argument("--lora-rank", type=int, default=0, help="LoRA on q_proj/o_proj of the shared layers (0 = off)")
+    ap.add_argument("--src-lora", action="store_true", help="also LoRA the source layers' k_proj/v_proj (needs --lora-rank)")
     ap.add_argument("--adapter", default="linear", choices=["linear", "mlp"])
     ap.add_argument("--fmt", default="none", help="fake-quantize the stored K/V (kvq_eval format, e.g. nvfp4, q8_0); STE in training")
     ap.add_argument("--load", help="adapter checkpoint written by --save")
@@ -143,6 +144,15 @@ def main():
         import kvq_eval
         fmts[a.fmt] = (lambda f: lambda x: x + (f(x) - x).detach())(kvq_eval.FORMATS[a.fmt])  # straight-through
         bits[a.fmt] = kvq_eval.BITS[a.fmt]
+    src_mods = []
+    if a.src_lora:  # wrap before KVShare so its v_proj hook sees the LoRA output (what the cache stores)
+        at_all = sorted([m for m in model.modules() if hasattr(m, "k_proj") and hasattr(m, "v_proj") and hasattr(m, "layer_idx")],
+                        key=lambda m: m.layer_idx)
+        c0 = ke.parse_config(a.plan, len(at_all))
+        for r in sorted({c0[k][o] for k in ("src_k", "src_v") for o in range(len(at_all)) if c0[k][o] != o}):
+            at_all[r].k_proj = LoRALinear(at_all[r].k_proj, a.lora_rank, 2 * a.lora_rank).to(dev)
+            at_all[r].v_proj = LoRALinear(at_all[r].v_proj, a.lora_rank, 2 * a.lora_rank).to(dev)
+            src_mods += [at_all[r].k_proj, at_all[r].v_proj]
     kv = ke.KVShare(model, fmts)
     cfg = ke.parse_config(a.plan + ("" if a.fmt == "none" else "+" + a.fmt), kv.n)
     none_cfg = ke.parse_config("none", kv.n)
@@ -163,6 +173,9 @@ def main():
             at.o_proj = LoRALinear(at.o_proj, a.lora_rank, 2 * a.lora_rank).to(dev)
             lora[str(o)] = torch.nn.ModuleList([at.q_proj, at.o_proj])
             params += [p for n, p in lora[str(o)].named_parameters() if n.endswith((".A", ".B"))]
+    for m in src_mods:
+        params += [m.A, m.B]
+    print(f"src-lora layers: {len(src_mods) // 2}")
     print(f"plan {a.plan}: K-shared {shared_k}, V-shared {shared_v}, {a.adapter} adapters, dim {dim}, "
           f"params {sum(p.numel() for p in params)/1e6:.2f}M, KV size {100 * ke.kv_size_fraction(cfg, kv.n, bits[a.fmt]):.1f}% fmt {a.fmt}")
     if a.load:
@@ -173,6 +186,8 @@ def main():
             m.load_state_dict(ck["adapt_v"][str(o)])
         for k, m in lora.items():
             m.load_state_dict(ck["lora"][k], strict=False)
+        for i, m in enumerate(src_mods):
+            m.A.data.copy_(ck["src_lora"][i]["A"]); m.B.data.copy_(ck["src_lora"][i]["B"])
     opt = torch.optim.AdamW(params, lr=a.lr, weight_decay=0.0) if params else None
     sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, a.steps) if opt else None
     Wb = model.get_output_embeddings().weight.detach()
@@ -211,6 +226,7 @@ def main():
 
     torch.save({"adapt": {str(o): m.state_dict() for o, m in kv.adapt.items()},
                 "adapt_v": {str(o): m.state_dict() for o, m in kv.adapt_v.items()},
+                "src_lora": [{"A": m.A.data, "B": m.B.data} for m in src_mods],
                 "lora": {k: {n: p for n, p in m.state_dict().items() if n.endswith((".A", ".B"))} for k, m in lora.items()}}, a.save)
     after = evaluate(model, kv, cfg, none_cfg, ev_ids, Wf)
     print(f"AFTER: KL {after['kl']:.4f} top1 {100*after['top1']:.2f}% PPL {torch.exp(torch.tensor(after['nll_q'])):.2f} "
