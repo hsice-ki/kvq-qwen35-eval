@@ -154,7 +154,7 @@ class KVShare:
                 outer.pre_k[o] = pre.detach()
             root = outer.src_k[o]
             if root == o:
-                outer.prestore[o] = pre
+                outer.prestore[o] = outer.fmts[outer.fmt](pre)  # K cached pre-RoPE, quantized like the stored cache
                 k = outer.fmts[outer.fmt](k)
                 outer.kstore[o] = k
             elif outer.adapt is not None and o in outer.adapt:

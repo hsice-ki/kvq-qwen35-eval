@@ -119,6 +119,9 @@ def main():
     ap.add_argument("--eval-windows", type=int, default=2)
     ap.add_argument("--lora-rank", type=int, default=0, help="LoRA on q_proj/o_proj of the shared layers (0 = off)")
     ap.add_argument("--adapter", default="linear", choices=["linear", "mlp"])
+    ap.add_argument("--fmt", default="none", help="fake-quantize the stored K/V (kvq_eval format, e.g. nvfp4, q8_0); STE in training")
+    ap.add_argument("--load", help="adapter checkpoint written by --save")
+    ap.add_argument("--eval-only", action="store_true", help="skip training, just evaluate (with --load or plain sharing)")
     ap.add_argument("--save", default="kvs_adapter.pt")
     a = ap.parse_args()
 
@@ -135,8 +138,14 @@ def main():
     ev_ids = [ids_all[:, w * a.eval_len:(w + 1) * a.eval_len].to(dev) for w in range(a.eval_windows)]
     train_ids = ids_all[:, ev_n:]  # eval windows are never trained on
 
-    kv = ke.KVShare(model, {"none": lambda x: x})
-    cfg, none_cfg = ke.parse_config(a.plan, kv.n), ke.parse_config("none", kv.n)
+    fmts, bits = {"none": lambda x: x}, {"none": 16}
+    if a.fmt != "none":
+        import kvq_eval
+        fmts[a.fmt] = (lambda f: lambda x: x + (f(x) - x).detach())(kvq_eval.FORMATS[a.fmt])  # straight-through
+        bits[a.fmt] = kvq_eval.BITS[a.fmt]
+    kv = ke.KVShare(model, fmts)
+    cfg = ke.parse_config(a.plan + ("" if a.fmt == "none" else "+" + a.fmt), kv.n)
+    none_cfg = ke.parse_config("none", kv.n)
     shared_k = [o for o in range(kv.n) if cfg["src_k"][o] != o]
     shared_v = [o for o in range(kv.n) if cfg["src_v"][o] != o]
     shared = sorted(set(shared_k + shared_v))
@@ -155,15 +164,27 @@ def main():
             lora[str(o)] = torch.nn.ModuleList([at.q_proj, at.o_proj])
             params += [p for n, p in lora[str(o)].named_parameters() if n.endswith((".A", ".B"))]
     print(f"plan {a.plan}: K-shared {shared_k}, V-shared {shared_v}, {a.adapter} adapters, dim {dim}, "
-          f"params {sum(p.numel() for p in params)/1e6:.2f}M, KV size {100 * ke.kv_size_fraction(cfg, kv.n, 16):.1f}%")
-    opt = torch.optim.AdamW(params, lr=a.lr, weight_decay=0.0)
-    sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, a.steps)
+          f"params {sum(p.numel() for p in params)/1e6:.2f}M, KV size {100 * ke.kv_size_fraction(cfg, kv.n, bits[a.fmt]):.1f}% fmt {a.fmt}")
+    if a.load:
+        ck = torch.load(a.load, map_location=dev)
+        for o, m in kv.adapt.items():
+            m.load_state_dict(ck["adapt"][str(o)])
+        for o, m in kv.adapt_v.items():
+            m.load_state_dict(ck["adapt_v"][str(o)])
+        for k, m in lora.items():
+            m.load_state_dict(ck["lora"][k], strict=False)
+    opt = torch.optim.AdamW(params, lr=a.lr, weight_decay=0.0) if params else None
+    sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, a.steps) if opt else None
     Wb = model.get_output_embeddings().weight.detach()
     Wf = Wb.float()
 
     base = evaluate(model, kv, cfg, none_cfg, ev_ids, Wf)
     print(f"BEFORE (identity adapter = plain sharing): KL {base['kl']:.4f} top1 {100*base['top1']:.2f}% PPL {torch.exp(torch.tensor(base['nll_q'])):.2f}", flush=True)
 
+    if a.eval_only:
+        print(f"EVAL-ONLY: KL {base['kl']:.4f} top1 {100*base['top1']:.2f}% PPL {torch.exp(torch.tensor(base['nll_q'])):.2f} "
+              f"(normal PPL {torch.exp(torch.tensor(base['nll_r'])):.2f})")
+        return
     rng = random.Random(0)
     T = train_ids.shape[1]
     t0 = time.time()

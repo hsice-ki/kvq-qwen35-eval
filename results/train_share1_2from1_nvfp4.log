@@ -1,0 +1,38 @@
+Loading weights:   0%|          | 0/320 [00:00<?, ?it/s]Loading weights: 100%|██████████| 320/320 [00:00<00:00, 3716.04it/s]
+[transformers] Token indices sequence length is longer than the specified maximum sequence length for this model (315943 > 262144). Running this sequence through the model will result in indexing errors
+~/Desktop/kvq/venv/lib/python3.14/site-packages/triton/knobs.py:504: UserWarning: TRITON_DEFAULT_FP_FUSION is unset: defaulting to FP fusion ENABLED for backward compatibility in Triton 3.9. The default will change to DISABLED in Triton 3.10; set TRITON_DEFAULT_FP_FUSION=1 to keep fusion enabled or =0 to adopt the new default early and silence this warning.
+  warn_once(FP_FUSION_DEFAULT_WARNING)
+plan 0-1-1-3-4-5: K-shared [2], V-shared [2], linear adapters, dim 512, params 0.66M, KV size 23.4% fmt nvfp4
+BEFORE (identity adapter = plain sharing): KL 0.0967 top1 82.81% PPL 28.76
+step 1/300 loss 0.0959 6s maxmem 5.7GB
+step 11/300 loss 0.0347 62s maxmem 5.7GB
+step 21/300 loss 0.0261 117s maxmem 5.7GB
+step 31/300 loss 0.0240 173s maxmem 5.7GB
+step 41/300 loss 0.0232 228s maxmem 5.7GB
+step 51/300 loss 0.0244 284s maxmem 5.7GB
+step 61/300 loss 0.0207 339s maxmem 5.7GB
+step 71/300 loss 0.0247 395s maxmem 5.7GB
+step 81/300 loss 0.0222 451s maxmem 5.7GB
+step 91/300 loss 0.0214 506s maxmem 5.7GB
+step 101/300 loss 0.0226 562s maxmem 5.7GB
+step 111/300 loss 0.0186 617s maxmem 5.7GB
+step 121/300 loss 0.0187 673s maxmem 5.7GB
+step 131/300 loss 0.0251 728s maxmem 5.7GB
+step 141/300 loss 0.0470 784s maxmem 5.7GB
+step 151/300 loss 0.0206 839s maxmem 5.7GB
+step 161/300 loss 0.0206 895s maxmem 5.7GB
+step 171/300 loss 0.0200 950s maxmem 5.7GB
+step 181/300 loss 0.0315 1006s maxmem 5.7GB
+step 191/300 loss 0.0184 1062s maxmem 5.7GB
+step 201/300 loss 0.0176 1117s maxmem 5.7GB
+step 211/300 loss 0.0181 1173s maxmem 5.7GB
+step 221/300 loss 0.0191 1228s maxmem 5.7GB
+step 231/300 loss 0.0188 1284s maxmem 5.7GB
+step 241/300 loss 0.0192 1339s maxmem 5.7GB
+step 251/300 loss 0.0182 1395s maxmem 5.7GB
+step 261/300 loss 0.0192 1450s maxmem 5.7GB
+step 271/300 loss 0.0170 1506s maxmem 5.7GB
+step 281/300 loss 0.0173 1562s maxmem 5.7GB
+step 291/300 loss 0.0185 1617s maxmem 5.7GB
+step 300/300 loss 0.0176 1667s maxmem 5.7GB
+AFTER: KL 0.0242 top1 91.36% PPL 27.37 (normal PPL 26.73)
