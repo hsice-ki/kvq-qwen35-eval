@@ -33,6 +33,24 @@ class KAdapter(torch.nn.Module):
         return self.lin(x).to(k.dtype).reshape(B, T, H, D).transpose(1, 2)
 
 
+class LoRALinear(torch.nn.Module):
+    """base(x) + scale * B(A(x)); B starts at zero so training starts from the plain model."""
+
+    on = True  # class-wide switch: the teacher pass must run without LoRA
+
+    def __init__(self, base, rank, alpha):
+        super().__init__()
+        self.base = base
+        self.A = torch.nn.Parameter(torch.randn(rank, base.in_features, dtype=torch.float32) / base.in_features ** 0.5)
+        self.B = torch.nn.Parameter(torch.zeros(base.out_features, rank, dtype=torch.float32))
+        self.scale = alpha / rank
+
+    def forward(self, x):
+        if not LoRALinear.on:
+            return self.base(x)
+        return self.base(x) + ((x.float() @ self.A.T) @ self.B.T * self.scale).to(x.dtype)
+
+
 def hidden(model, ids):  # like kvs_eval.final_hidden but with autograd
     head, cap = model.lm_head, ke._Capture()
     model.lm_head = cap
@@ -60,7 +78,9 @@ def evaluate(model, kv, cfg, none_cfg, ids_list, Wf):
     out = {"kl": 0.0, "top1": 0.0, "nll_q": 0.0, "nll_r": 0.0}
     for ids in ids_list:
         kv.set(none_cfg)
+        LoRALinear.on = False
         hr = ke.final_hidden(model, ids)
+        LoRALinear.on = True
         kv.set(cfg)
         hq = ke.final_hidden(model, ids)
         m = ke.compare(hr, hq, Wf, ids)
@@ -80,6 +100,7 @@ def main():
     ap.add_argument("--lr", type=float, default=1e-3)
     ap.add_argument("--eval-len", type=int, default=8192)
     ap.add_argument("--eval-windows", type=int, default=2)
+    ap.add_argument("--lora-rank", type=int, default=0, help="LoRA on q_proj/o_proj of the shared layers (0 = off)")
     ap.add_argument("--save", default="kvs_adapter.pt")
     a = ap.parse_args()
 
@@ -105,6 +126,14 @@ def main():
     kv.adapt = torch.nn.ModuleDict({str(o): KAdapter(dim) for o in shared}).to(dev)
     kv.adapt = {o: kv.adapt[str(o)] for o in shared}  # ordinal-keyed view
     params = [p for m in kv.adapt.values() for p in m.parameters()]
+    lora = {}
+    if a.lora_rank:
+        for o in shared:
+            at = kv.layers[o]
+            at.q_proj = LoRALinear(at.q_proj, a.lora_rank, 2 * a.lora_rank).to(dev)
+            at.o_proj = LoRALinear(at.o_proj, a.lora_rank, 2 * a.lora_rank).to(dev)
+            lora[str(o)] = torch.nn.ModuleList([at.q_proj, at.o_proj])
+            params += [p for n, p in lora[str(o)].named_parameters() if n.endswith((".A", ".B"))]
     print(f"plan {a.plan}: shared layers {shared}, adapter dim {dim}, params {sum(p.numel() for p in params)/1e6:.2f}M")
     opt = torch.optim.AdamW(params, lr=a.lr, weight_decay=0.0)
     sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, a.steps)
@@ -123,8 +152,10 @@ def main():
             s = rng.randrange(0, T - a.seq_len)
             ids = train_ids[:, s:s + a.seq_len].to(dev)
             kv.set(none_cfg)
+            LoRALinear.on = False
             with torch.no_grad():
                 hr = hidden(model, ids)
+            LoRALinear.on = True
             kv.set(cfg)
             loss = kl_loss(hr, hidden(model, ids), Wb) / a.accum
             loss.backward()
@@ -136,7 +167,8 @@ def main():
         if step % 10 == 0 or step == a.steps - 1:
             print(f"step {step+1}/{a.steps} loss {run:.4f} {time.time()-t0:.0f}s maxmem {torch.cuda.max_memory_allocated()/2**30:.1f}GB", flush=True)
 
-    torch.save({str(o): m.state_dict() for o, m in kv.adapt.items()}, a.save)
+    torch.save({"adapt": {str(o): m.state_dict() for o, m in kv.adapt.items()},
+                "lora": {k: {n: p for n, p in m.state_dict().items() if n.endswith((".A", ".B"))} for k, m in lora.items()}}, a.save)
     after = evaluate(model, kv, cfg, none_cfg, ev_ids, Wf)
     print(f"AFTER: KL {after['kl']:.4f} top1 {100*after['top1']:.2f}% PPL {torch.exp(torch.tensor(after['nll_q'])):.2f} "
           f"(normal PPL {torch.exp(torch.tensor(after['nll_r'])):.2f})")
