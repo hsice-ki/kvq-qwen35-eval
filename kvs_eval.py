@@ -246,7 +246,7 @@ def final_hidden(model, ids):
 
 
 @torch.no_grad()
-def compare(h_ref, h_q, W, ids, chunk=512):
+def compare(h_ref, h_q, W, ids, chunk=256):
     n = ids.shape[1] - 1
     kl = torch.zeros(n, device=h_ref.device)
     top1 = 0
@@ -254,8 +254,8 @@ def compare(h_ref, h_q, W, ids, chunk=512):
     tgt = ids[0, 1:]
     for i in range(0, n, chunk):
         j = min(i + chunk, n)
-        lr = torch.log_softmax(h_ref[i:j].float() @ W.T, -1)
-        lq = torch.log_softmax(h_q[i:j].float() @ W.T, -1)
+        lr = torch.log_softmax((h_ref[i:j].to(W.dtype) @ W.T).float(), -1)
+        lq = torch.log_softmax((h_q[i:j].to(W.dtype) @ W.T).float(), -1)
         kl[i:j] = (lr.exp() * (lr - lq)).sum(-1)
         top1 += int((lr.argmax(-1) == lq.argmax(-1)).sum())
         t = tgt[i:j].unsqueeze(-1)
@@ -423,6 +423,7 @@ def main():
     ap.add_argument("--dtype", default="bfloat16", choices=["bfloat16", "float16", "float32"])
     ap.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     ap.add_argument("--report", default="kvs_findings.md")
+    ap.add_argument("--head-bf16", action="store_true", help="keep the output matrix in bf16 for the KL/top-1 comparison (saves memory on big-vocab models)")
     ap.add_argument("--selftest", action="store_true")
     ap.add_argument("--tiny", action="store_true", help="random tiny Qwen3.5 model, checks the plumbing only")
     args = ap.parse_args()
@@ -487,7 +488,9 @@ def main():
             if f not in BITS:
                 sys.exit(f"no bit size known for format {f}")
 
-    W = model.get_output_embeddings().weight.detach().float()
+    W = model.get_output_embeddings().weight.detach()
+    if not args.head_bf16:
+        W = W.float()
     keys = ("kl", "kl_q1", "kl_q4", "top1", "nll_r", "nll_q")
     sums = [{k: 0.0 for k in keys} for _ in configs]
     sim = None
