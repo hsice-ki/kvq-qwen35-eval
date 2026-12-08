@@ -6,7 +6,7 @@
 - `out`: relative squared error of the attention output p·v (K and V)
 - `outamp`: `out` times the squared ratio |o_proj output| / |layer input| (how much the layer writes into the residual stream)
 
-Compared to the measured single-component KL from the scan (24 components x 4 formats on 0.8B and 2B, 32/64 on 4B; log-log). Raw: `results/predictor/`.
+Compared to the measured single-component KL from the scan (48 component-format points on 0.8B and 2B, 64 on 4B; log-log). Raw: `results/predictor/`.
 
 ## Correlation with the measured scan (Pearson on logs / Spearman)
 | predictor | 0.8B | 2B | 4B |
