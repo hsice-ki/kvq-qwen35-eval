@@ -60,7 +60,7 @@ All allocations are within 1.2 points of bf16 (inside noise). 1-3% of answers ch
 | C | 33.6% | 96.57 | 98.35 |
 | D | 31.8% | 96.12 | 98.14 |
 | N | 28.1% | 94.62 | 97.45 |
-Wikitext is the hardest text seen (bf16 PPL higher, short paragraphs): A is at 96.99, just under 97 without sink. Math text is easy. No non-English text was tested (no small corpus on the server).
+Wikitext is the hardest text seen: A is at 96.99, just under 97 without sink. Math text is easy. No non-English text was tested (no small corpus on the server).
 
 ## #30 Longer context (moby, 2 windows)
 | config | 32K | 64K |
