@@ -57,14 +57,18 @@ Other runs in `results/`: `run.log` (alice29.txt, 4 x 8192 tokens), `run32k.log`
 
 Per token, the KV cache stores `attention_layers x 2 (K and V) x kv_heads x head_dim` values. For Qwen3.5-0.8B that is 6 x 2 x 2 x 256 = 6144 values, or 12 KiB per token in BF16.
 
-| Config | bits (avg K,V) | KV per token | KV at 32768 tokens | Saving vs BF16 |
-|---|---|---|---|---|
-| none (BF16) | 16 | 12.0 KiB | 384 MiB | 0% |
-| q8_0 | 8.5 | 6.4 KiB | 204 MiB | 46.9% |
-| fp8 | 8 | 6.0 KiB | 192 MiB | 50.0% |
-| nvfp4/q8_0 | 6.5 | 4.9 KiB | 156 MiB | 59.4% |
-| nvfp4, nvfp4g, q4_0 | 4.5 | 3.4 KiB | 108 MiB | 71.9% |
-| mxfp4 | 4.25 | 3.2 KiB | 102 MiB | 73.4% |
+| Config | bits (avg K,V) | KV at 32768 tokens | Saving vs BF16 | KL (nats) | Top-1 agree | PPL change |
+|---|---|---|---|---|---|---|
+| none (BF16) | 16 | 384 MiB | 0% | 0 | 100% | 0% |
+| q8_0 | 8.5 | 204 MiB | 46.9% | 0.00038 | 98.73% | -0.01% |
+| fp8 | 8 | 192 MiB | 50.0% | 0.00084 | 98.11% | -0.02% |
+| nvfp4/q8_0 | 6.5 | 156 MiB | 59.4% | 0.00311 | 96.51% | +0.26% |
+| nvfp4 | 4.5 | 108 MiB | 71.9% | 0.00756 | 94.39% | +0.87% |
+| nvfp4g | 4.5 | 108 MiB | 71.9% | 0.00753 | 94.39% | +0.91% |
+| q4_0 | 4.5 | 108 MiB | 71.9% | 0.01347 | 92.52% | +1.78% |
+| mxfp4 | 4.25 | 102 MiB | 73.4% | 0.01606 | 92.21% | +1.22% |
+
+Quality columns come from the results table above (Moby Dick, 4 x 32768 tokens). KL is the mean KL divergence from the BF16 output, top-1 agree is how often the quantized model picks the same next token, and PPL change is the relative perplexity increase (baseline 31.400).
 
 Saving = 1 - bits/16. Bits include the scales.
 
