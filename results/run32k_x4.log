@@ -1,0 +1,30 @@
+[transformers] Token indices sequence length is longer than the specified maximum sequence length for this model (315943 > 262144). Running this sequence through the model will result in indexing errors
+~/Desktop/kvq/venv/lib/python3.14/site-packages/triton/knobs.py:504: UserWarning: TRITON_DEFAULT_FP_FUSION is unset: defaulting to FP fusion ENABLED for backward compatibility in Triton 3.9. The default will change to DISABLED in Triton 3.10; set TRITON_DEFAULT_FP_FUSION=1 to keep fusion enabled or =0 to adopt the new default early and silence this warning.
+  warn_once(FP_FUSION_DEFAULT_WARNING)
+attention layers with a KV cache: 6  device=cuda dtype=bfloat16
+window 1/4 done
+window 2/4 done
+window 3/4 done
+window 4/4 done
+
+Range of the cached values (first window, unquantized). chan_ratio = biggest channel max / median channel max
+layer  K absmax K chan_ratio  V absmax V chan_ratio
+    3     13.00          2.5      6.34          2.3
+    7     13.00          2.2     21.62         10.4
+   11     22.25          3.5     20.12          9.1
+   15     17.12          2.5     37.25         11.4
+   19     12.31          2.0     19.62          4.1
+   23     10.31          1.8     15.56          3.2
+
+Results vs unquantized, averaged over 4 window(s) of 32768 tokens
+K/V               bits        KL  KL first1/4  KL last1/4  top1 agree  PPL ref PPL quant
+q8_0/q8_0         8.50   0.00038      0.00038     0.00039      98.73%   31.400    31.398
+fp8/fp8           8.00   0.00084      0.00077     0.00090      98.11%   31.400    31.393
+nvfp4/nvfp4       4.50   0.00756      0.00716     0.00813      94.39%   31.400    31.673
+nvfp4g/nvfp4g     4.50   0.00753      0.00709     0.00815      94.39%   31.400    31.687
+mxfp4/mxfp4       4.25   0.01606      0.01477     0.01728      92.21%   31.400    31.784
+q4_0/q4_0         4.50   0.01347      0.01321     0.01391      92.52%   31.400    31.958
+q8_0/nvfp4        6.50   0.00487      0.00499     0.00491      95.52%   31.400    31.596
+nvfp4/q8_0        6.50   0.00311      0.00257     0.00361      96.51%   31.400    31.480
+
+Rule of thumb: KL under ~0.01 nats is usually invisible; compare KL last1/4 to first1/4 for drift.

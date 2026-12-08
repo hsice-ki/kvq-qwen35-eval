@@ -1,0 +1,29 @@
+[transformers] `causal_conv1d_fn` is falling back to its reference PyTorch implementation because `causal_conv1d` is either not installed or doesn't support the device or the arguments of the inputs. This is correct but much slower.
+[transformers] `chunk_gated_delta_rule` is falling back to its reference PyTorch implementation because `flash-linear-attention` is either not installed or doesn't support the device or the arguments of the inputs. This is correct but much slower.
+attention layers with a KV cache: 6  device=cuda dtype=bfloat16
+window 1/4 done
+window 2/4 done
+window 3/4 done
+window 4/4 done
+
+Range of the cached values (first window, unquantized). chan_ratio = biggest channel max / median channel max
+layer  K absmax K chan_ratio  V absmax V chan_ratio
+    3     12.06          2.5      5.62          2.3
+    7     13.00          2.4     21.62         11.5
+   11     22.25          3.7     20.12         10.0
+   15     17.25          2.8     37.25         12.6
+   19     11.94          2.2     16.62          4.2
+   23     10.38          1.9     14.81          3.4
+
+Results vs unquantized, averaged over 4 window(s) of 8192 tokens
+K/V               bits        KL  KL first1/4  KL last1/4  top1 agree  PPL ref PPL quant
+q8_0/q8_0         8.50   0.00033      0.00034     0.00032      98.90%   10.959    10.960
+fp8/fp8           8.00   0.00074      0.00073     0.00078      98.28%   10.959    10.952
+nvfp4/nvfp4       4.50   0.00696      0.00675     0.00766      95.14%   10.959    11.054
+nvfp4g/nvfp4g     4.50   0.00695      0.00686     0.00752      95.04%   10.959    11.040
+mxfp4/mxfp4       4.25   0.01564      0.01488     0.01739      93.06%   10.959    11.163
+q4_0/q4_0         4.50   0.01195      0.01226     0.01264      93.43%   10.959    11.102
+q8_0/nvfp4        6.50   0.00442      0.00471     0.00441      96.00%   10.959    11.032
+nvfp4/q8_0        6.50   0.00289      0.00242     0.00342      96.88%   10.959    10.987
+
+Rule of thumb: KL under ~0.01 nats is usually invisible; compare KL last1/4 to first1/4 for drift.
