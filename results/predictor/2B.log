@@ -1,0 +1,24 @@
+
+[transformers] Token indices sequence length is longer than the specified maximum sequence length for this model (315943 > 262144). Running this sequence through the model will result in indexing errors
+~/Desktop/kvq/venv/lib/python3.14/site-packages/triton/knobs.py:504: UserWarning: TRITON_DEFAULT_FP_FUSION is unset: defaulting to FP fusion ENABLED for backward compatibility in Triton 3.9. The default will change to DISABLED in Triton 3.10; set TRITON_DEFAULT_FP_FUSION=1 to keep fusion enabled or =0 to adopt the new default early and silence this warning.
+  warn_once(FP_FUSION_DEFAULT_WARNING)
+layer 0: attn-out/input norm 0.028
+layer 1: attn-out/input norm 0.034
+layer 2: attn-out/input norm 0.037
+layer 3: attn-out/input norm 0.062
+layer 4: attn-out/input norm 0.096
+layer 5: attn-out/input norm 0.227
+model ~/Desktop/models/Qwen3.5-2B-HF, 48 components x formats, 384 sampled queries, one 8192-token window
+
+| predictor | Pearson (log) | Spearman |
+|---|---|---|
+| mse | 0.583 | 0.644 |
+| kl (K only) | 0.854 | 0.918 |
+| out | 0.630 | 0.662 |
+| outamp | 0.593 | 0.483 |
+| layer index (baseline) | -0.099 | -0.162 |
+
+top-5 by out: K3/mxfp4, K2/mxfp4, K3/q4_0, K1/mxfp4, K3/nvfp4
+
+top-5 by outamp: V5/mxfp4, K3/mxfp4, V5/nvfp4, V5/q4_0, K3/q4_0
+top-5 measured: V5/q4_0, V5/mxfp4, V5/nvfp4, K3/mxfp4, K1/mxfp4
