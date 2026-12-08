@@ -100,6 +100,16 @@ def parse_config(cfg, n):
     root = resolve_plan(rest, n)
     ident = list(range(n))
     fk, fv = (fmt or "none").split("/") if fmt and "/" in fmt else ((fmt or "none"),) * 2  # '+K/V' = separate formats
+
+    def per_layer(x):  # 'a:b:c:d:e:f' = one format per attention layer
+        parts = x.split(":")
+        if len(parts) == 1:
+            return x
+        if len(parts) != n:
+            raise ValueError(f"'{x}' has {len(parts)} per-layer formats, the model has {n} attention layers")
+        return parts
+
+    fk, fv = per_layer(fk), per_layer(fv)
     return {
         "label": cfg,
         "src_k": root if "k" in what else ident,
@@ -112,9 +122,11 @@ def parse_config(cfg, n):
 def kv_size_fraction(c, n, bits):
     """bits: one number for K and V, or a (K bits, V bits) pair."""
     bk, bv = bits if isinstance(bits, tuple) else (bits, bits)
-    own_k = sum(1 for i in range(n) if c["src_k"][i] == i)
-    own_v = sum(1 for i in range(n) if c["src_v"][i] == i)
-    return (own_k * bk + own_v * bv) / (2 * n) / 16.0
+    bk = bk if isinstance(bk, list) else [bk] * n  # a list = bits per layer
+    bv = bv if isinstance(bv, list) else [bv] * n
+    own_k = sum(bk[i] for i in range(n) if c["src_k"][i] == i)
+    own_v = sum(bv[i] for i in range(n) if c["src_v"][i] == i)
+    return (own_k + own_v) / (2 * n) / 16.0
 
 
 # --------------------------------------------------------------------------- hooks
@@ -158,8 +170,8 @@ class KVShare:
                 outer.pre_k[o] = pre.detach()
             root = outer.src_k[o]
             if root == o:
-                outer.prestore[o] = outer.fmts[outer.fmt](pre)  # K cached pre-RoPE, quantized like the stored cache
-                k = outer.fmts[outer.fmt](k)
+                outer.prestore[o] = outer._f(o)(pre)  # K cached pre-RoPE, quantized like the stored cache
+                k = outer._f(o)(k)
                 outer.kstore[o] = k
             elif outer.adapt is not None and o in outer.adapt:
                 _, k = outer._orig(q, outer.adapt[o](outer.prestore[root]), cos, sin, *a, **kw)
@@ -174,6 +186,10 @@ class KVShare:
             self._handles.append(m.register_forward_pre_hook(self._pre(o)))
             self._handles.append(m.v_proj.register_forward_hook(self._vhook(o)))
 
+    def _f(self, o, v=False):
+        f = self.fmt_v if v else self.fmt
+        return self.fmts[f[o] if isinstance(f, list) else f]
+
     def _pre(self, o):
         def pre(module, args):
             self.cur = o
@@ -185,7 +201,7 @@ class KVShare:
                 self.vraw[o] = output.detach()
             root = self.src_v[o]
             if root == o:
-                out = self.fmts[self.fmt_v](output)
+                out = self._f(o, True)(output)
                 self.vstore[o] = out
                 return out
             if self.adapt_v is not None and o in self.adapt_v:
@@ -338,6 +354,9 @@ def selftest():
     c2 = parse_config("none+q8_0/nvfp4", 6)
     check(c2["fmt"] == "q8_0" and c2["fmt_v"] == "nvfp4", "parse +K/V")
     check(abs(kv_size_fraction(c2, 6, (8.5, 4.5)) - (8.5 + 4.5) / 32) < 1e-9, "size with K/V formats")
+    c3 = parse_config("none+fp8:fp8:fp8:fp8:fp8:fp8/nvfp4:nvfp4:nvfp4:nvfp4:nvfp4:q4_0", 6)
+    check(c3["fmt"] == ["fp8"] * 6 and c3["fmt_v"][5] == "q4_0", "parse per-layer formats")
+    check(abs(kv_size_fraction(c3, 6, ([8] * 6, [4.5] * 5 + [4.25])) - (48 + 22.5 + 4.25) / 192) < 1e-9, "per-layer size")
     check(abs(kv_size_fraction(parse_config("pair+nvfp4", 6), 6, 4.5) - 0.5 * 4.5 / 16) < 1e-9, "size with fmt")
 
     torch.manual_seed(0)
@@ -455,7 +474,7 @@ def main():
     configs = []
     for c in names:
         cfg = parse_config(c, n)
-        for f in (cfg["fmt"], cfg["fmt_v"]):
+        for f in sum([x if isinstance(x, list) else [x] for x in (cfg["fmt"], cfg["fmt_v"])], []):
             if f not in fmts:
                 sys.exit(f"unknown format '{f}'; choose from {list(fmts)}")
         if args.sweep and c.replace("-", "").isdigit():
@@ -464,7 +483,7 @@ def main():
                 cfg["label"] = f"layer {moved[0]} <- layer {c.split('-')[moved[0]]}"
         configs.append(cfg)
     for cfg in configs:
-        for f in (cfg["fmt"], cfg["fmt_v"]):
+        for f in sum([x if isinstance(x, list) else [x] for x in (cfg["fmt"], cfg["fmt_v"])], []):
             if f not in BITS:
                 sys.exit(f"no bit size known for format {f}")
 
@@ -498,7 +517,8 @@ def main():
     rows = []
     for cfg, s in zip(configs, sums):
         rows.append({
-            "label": cfg["label"], "size": kv_size_fraction(cfg, n, (BITS[cfg["fmt"]], BITS[cfg["fmt_v"]])),
+            "label": cfg["label"], "size": kv_size_fraction(cfg, n, tuple([BITS[f] for f in x] if isinstance(x, list) else BITS[x]
+                                                                for x in (cfg["fmt"], cfg["fmt_v"]))),
             "kl": s["kl"], "kl_q1": s["kl_q1"], "kl_q4": s["kl_q4"], "top1": s["top1"],
             "ppl_r": float(torch.exp(torch.tensor(s["nll_r"]))), "ppl_q": float(torch.exp(torch.tensor(s["nll_q"]))),
         })
