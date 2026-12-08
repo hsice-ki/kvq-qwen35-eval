@@ -121,7 +121,8 @@ def main():
     ap.add_argument("--src-lora", action="store_true", help="also LoRA the source layers' k_proj/v_proj (needs --lora-rank)")
     ap.add_argument("--mlp-lora", action="store_true", help="also LoRA the MLP (gate/up/down) of the shared layers' decoder layers")
     ap.add_argument("--adapter", default="linear", choices=["linear", "mlp"])
-    ap.add_argument("--fmt", default="none", help="fake-quantize the stored K/V (kvq_eval format, e.g. nvfp4, q8_0); STE in training")
+    ap.add_argument("--fmt", default="none", help="fake-quantize the stored K/V (kvq_eval format, e.g. nvfp4, q8_0, or K/V like nvfp4/fp8); "
+                    "STE in training. Comma list is allowed with --eval-only: each entry is evaluated")
     ap.add_argument("--load", help="adapter checkpoint written by --save")
     ap.add_argument("--eval-only", action="store_true", help="skip training, just evaluate (with --load or plain sharing)")
     ap.add_argument("--save", default="kvs_adapter.pt")
@@ -141,10 +142,15 @@ def main():
     train_ids = ids_all[:, ev_n:]  # eval windows are never trained on
 
     fmts, bits = {"none": lambda x: x}, {"none": 16}
-    if a.fmt != "none":
+    fmt_list = a.fmt.split(",")
+    if len(fmt_list) > 1 and not a.eval_only:
+        raise SystemExit("a comma list of formats needs --eval-only")
+    names = {x for f in fmt_list for x in f.split("/")} - {"none"}
+    if names:
         import kvq_eval
-        fmts[a.fmt] = (lambda f: lambda x: x + (f(x) - x).detach())(kvq_eval.FORMATS[a.fmt])  # straight-through
-        bits[a.fmt] = kvq_eval.BITS[a.fmt]
+        for x in names:
+            fmts[x] = (lambda f: lambda t: t + (f(t) - t).detach())(kvq_eval.FORMATS[x])  # straight-through
+            bits[x] = kvq_eval.BITS[x]
     src_mods = []
     if a.src_lora:  # wrap before KVShare so its v_proj hook sees the LoRA output (what the cache stores)
         at_all = sorted([m for m in model.modules() if hasattr(m, "k_proj") and hasattr(m, "v_proj") and hasattr(m, "layer_idx")],
@@ -155,7 +161,8 @@ def main():
             at_all[r].v_proj = LoRALinear(at_all[r].v_proj, a.lora_rank, 2 * a.lora_rank).to(dev)
             src_mods += [at_all[r].k_proj, at_all[r].v_proj]
     kv = ke.KVShare(model, fmts)
-    cfg = ke.parse_config(a.plan + ("" if a.fmt == "none" else "+" + a.fmt), kv.n)
+    cfgs = [ke.parse_config(a.plan + ("" if f == "none" else "+" + f), kv.n) for f in fmt_list]
+    cfg = cfgs[0]
     none_cfg = ke.parse_config("none", kv.n)
     shared_k = [o for o in range(kv.n) if cfg["src_k"][o] != o]
     shared_v = [o for o in range(kv.n) if cfg["src_v"][o] != o]
@@ -185,7 +192,7 @@ def main():
             params += [p for n, p in lora[f"m{o}"].named_parameters() if n.endswith((".A", ".B"))]
     print(f"src-lora layers: {len(src_mods) // 2}")
     print(f"plan {a.plan}: K-shared {shared_k}, V-shared {shared_v}, {a.adapter} adapters, dim {dim}, "
-          f"params {sum(p.numel() for p in params)/1e6:.2f}M, KV size {100 * ke.kv_size_fraction(cfg, kv.n, bits[a.fmt]):.1f}% fmt {a.fmt}")
+          f"params {sum(p.numel() for p in params)/1e6:.2f}M, fmt {a.fmt}")
     if a.load:
         ck = torch.load(a.load, map_location=dev)
         for o, m in kv.adapt.items():
@@ -201,13 +208,16 @@ def main():
     Wb = model.get_output_embeddings().weight.detach()
     Wf = Wb.float()
 
+    if a.eval_only:
+        for f, c in zip(fmt_list, cfgs):
+            r = evaluate(model, kv, c, none_cfg, ev_ids, Wf)
+            size = 100 * ke.kv_size_fraction(c, kv.n, (bits[c["fmt"]], bits[c["fmt_v"]]))
+            print(f"EVAL-ONLY plan {a.plan} fmt {f} size {size:.1f}% KL {r['kl']:.4f} top1 {100*r['top1']:.2f}% "
+                  f"PPL {torch.exp(torch.tensor(r['nll_q'])):.2f}", flush=True)
+        return
     base = evaluate(model, kv, cfg, none_cfg, ev_ids, Wf)
     print(f"BEFORE (identity adapter = plain sharing): KL {base['kl']:.4f} top1 {100*base['top1']:.2f}% PPL {torch.exp(torch.tensor(base['nll_q'])):.2f}", flush=True)
 
-    if a.eval_only:
-        print(f"EVAL-ONLY: KL {base['kl']:.4f} top1 {100*base['top1']:.2f}% PPL {torch.exp(torch.tensor(base['nll_q'])):.2f} "
-              f"(normal PPL {torch.exp(torch.tensor(base['nll_r'])):.2f})")
-        return
     rng = random.Random(0)
     T = train_ids.shape[1]
     t0 = time.time()
