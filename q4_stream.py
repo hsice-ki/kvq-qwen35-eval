@@ -126,9 +126,27 @@ def load_streaming(path, device="cuda", dtype=torch.bfloat16, ngram=True):
             mod.to("meta")
             return None
 
+        ex0 = layer.mlp.experts
+
+        def chunked(h, idx, w, _f=ex0.forward, n=4096):  # long inputs: bound the [tokens, top_k, hidden] intermediate
+            return torch.cat([_f(h[i:i + n], idx[i:i + n], w[i:i + n]) for i in range(0, h.shape[0], n)])
+
+        ex0.forward = chunked
         layer.register_forward_pre_hook(pre_hook, with_kwargs=True)
         layer.register_forward_hook(post_hook, with_kwargs=True)
     return m
+
+
+def _overlap(a, b):
+    """Mean share of the reference token selection b that selection a also contains (-1 entries are padding)."""
+    T = int(max(a.max(), b.max())) + 1
+    m = []
+    for x in (a, b):
+        x = x.long()
+        z = torch.zeros(*x.shape[:-1], T + 1, dtype=torch.bool, device=x.device)
+        z.scatter_(-1, torch.where(x < 0, T, x), True)
+        m.append(z[..., :T])
+    return float((m[0] & m[1]).sum() / m[1].sum().clamp_min(1))
 
 
 class FreezeSelection:
@@ -139,8 +157,11 @@ class FreezeSelection:
     and the resulting KL is dominated by those flips instead of by the cache format.
     """
 
-    def __init__(self, model, routing=False):
+    def __init__(self, model, routing=False, selection=True, idx_fn=None):
+        """selection=False keeps the indexer live; idx_fn then fake-quantizes its compressed key cache in replay mode."""
         self.mode, self.store, self.rstore = "off", {}, {}
+        self.selection, self.idx_fn, self.overlap = selection, idx_fn, []
+        from transformers.models.qwen4_moe import modeling_qwen4_moe as mq
         for L, layer in enumerate(model.model.layers):
             if routing:
                 gate = layer.mlp.gate
@@ -168,11 +189,21 @@ class FreezeSelection:
             orig = idx.forward
 
             def fwd(*a, _o=orig, _i=idx, **k):
-                if self.mode == "replay":
+                if self.mode == "replay" and self.selection:
                     return self.store[_i.layer_idx]
-                out = _o(*a, **k)
+                base = mq.apply_rotary_pos_emb
+                if self.mode == "replay" and self.idx_fn is not None:
+                    # the compressed key is the only [B, groups, 1, D] tensor rotated inside the indexer
+                    mq.apply_rotary_pos_emb = lambda x, *aa, **kk: (
+                        lambda y: self.idx_fn(y) if y.dim() == 4 and y.shape[2] == 1 else y)(base(x, *aa, **kk))
+                try:
+                    out = _o(*a, **k)
+                finally:
+                    mq.apply_rotary_pos_emb = base
                 if self.mode == "record":
                     self.store[_i.layer_idx] = out
+                elif self.mode == "replay":
+                    self.overlap.append(_overlap(out, self.store[_i.layer_idx]))
                 return out
 
             idx.forward = fwd

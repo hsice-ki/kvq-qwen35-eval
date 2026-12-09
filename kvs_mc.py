@@ -45,6 +45,7 @@ def main():
     ap.add_argument("--n", type=int, default=500)
     ap.add_argument("--configs", required=True)
     ap.add_argument("--head-bf16", action="store_true")
+    ap.add_argument("--batch", type=int, default=1, help="sequences per forward (right-padded; needed for the streamed Qwen4)")
     ap.add_argument("--report", default="mc.md")
     a = ap.parse_args()
 
@@ -65,13 +66,28 @@ def main():
     if a.hs:
         sets["HellaSwag"] = load_hs(a.hs, a.n)
 
-    def score(ctx, opt):
-        c = tok(ctx, add_special_tokens=False).input_ids
-        o = tok(opt, add_special_tokens=False).input_ids
-        x = torch.tensor([c + o], device="cuda")
-        h = E.final_hidden(model, x)
-        lp = torch.log_softmax((h[len(c) - 1:len(c) + len(o) - 1].to(W.dtype) @ W.T).float(), -1)
-        return float(lp.gather(-1, torch.tensor(o, device="cuda").unsqueeze(-1)).sum())
+    def score_all(items):
+        """items: list of (ctx, opt). Right-padded batches: causal layers never see the padding."""
+        enc = []
+        for ctx, opt in items:
+            c = tok(ctx, add_special_tokens=False).input_ids
+            o = tok(opt, add_special_tokens=False).input_ids
+            enc.append((c, o))
+        order = sorted(range(len(enc)), key=lambda i: len(enc[i][0]) + len(enc[i][1]))
+        out = [0.0] * len(enc)
+        for b in range(0, len(order), a.batch):
+            idx = order[b:b + a.batch]
+            L = max(len(enc[i][0]) + len(enc[i][1]) for i in idx)
+            x = torch.zeros(len(idx), L, dtype=torch.long, device="cuda")
+            for r, i in enumerate(idx):
+                x[r, :len(enc[i][0]) + len(enc[i][1])] = torch.tensor(enc[i][0] + enc[i][1])
+            hb = E.final_hidden(model, x, batch=True)
+            for r, i in enumerate(idx):
+                c, o = enc[i]
+                h = hb[r, len(c) - 1:len(c) + len(o) - 1]
+                lp = torch.log_softmax((h.to(W.dtype) @ W.T).float(), -1)
+                out[i] = float(lp.gather(-1, torch.tensor(o, device="cuda").unsqueeze(-1)).sum())
+        return out
 
     t0 = time.time()
     rows, preds = [], {}
@@ -80,8 +96,12 @@ def main():
             kv.set(cfg)
             acc = accn = 0
             pr = []
+            flat = [(ctx, o) for ctx, opts, _ in data for o in opts]
+            sc = score_all(flat)
+            k = 0
             for ctx, opts, gold in data:
-                s = [score(ctx, o) for o in opts]
+                s = sc[k:k + len(opts)]
+                k += len(opts)
                 p = max(range(len(s)), key=lambda i: s[i])
                 pn = max(range(len(s)), key=lambda i: s[i] / len(opts[i]))
                 acc += int(p == gold)

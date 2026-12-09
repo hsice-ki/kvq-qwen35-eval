@@ -236,7 +236,7 @@ class _Capture(torch.nn.Module):
 
 
 @torch.no_grad()
-def final_hidden(model, ids):
+def final_hidden(model, ids, batch=False):
     head = model.lm_head
     cap = _Capture()
     model.lm_head = cap
@@ -244,7 +244,7 @@ def final_hidden(model, ids):
         model(input_ids=ids, use_cache=False)
     finally:
         model.lm_head = head
-    return cap.h[0]
+    return cap.h if batch else cap.h[0]
 
 
 def _logits(h, W):
@@ -440,6 +440,7 @@ def main():
     ap.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     ap.add_argument("--report", default="kvs_findings.md")
     ap.add_argument("--freeze-routing", action="store_true", help="Qwen4 only: also replay the MoE expert choice of the reference pass")
+    ap.add_argument("--idx-fmt", help="Qwen4 only: fake-quantize the indexer's compressed key cache with this format (selection stays live)")
     ap.add_argument("--freeze-selection", action="store_true", help="Qwen4 only: replay the reference pass's sparse-attention token selection in every config")
     ap.add_argument("--head-bf16", action="store_true", help="keep the output matrix in bf16 for the KL/top-1 comparison (saves memory on big-vocab models)")
     ap.add_argument("--selftest", action="store_true")
@@ -482,9 +483,10 @@ def main():
     kv = KVShare(model, fmts)
     n = kv.n
     sel = None
-    if args.freeze_selection or args.freeze_routing:
+    if args.freeze_selection or args.freeze_routing or args.idx_fmt:
         import q4_stream
-        sel = q4_stream.FreezeSelection(model, routing=args.freeze_routing)
+        sel = q4_stream.FreezeSelection(model, routing=args.freeze_routing, selection=args.freeze_selection,
+                                        idx_fn=fmts[args.idx_fmt] if args.idx_fmt else None)
     if n < 2:
         sys.exit("Need at least 2 attention layers to share between.")
     print(f"attention layers with a KV cache: {n} (model layers {kv.abs_idx})  device={args.device} dtype={args.dtype}")
@@ -535,6 +537,9 @@ def main():
             kv.set(cfg)
             h_q = final_hidden(model, ids)
             m = compare(h_ref, h_q, W, ids)
+            if sel and sel.overlap:
+                print(f"indexer selection overlap vs reference [{cfg['label'][:40]}]: {sum(sel.overlap) / len(sel.overlap):.4f}", flush=True)
+                sel.overlap.clear()
             for k in keys:
                 sums[ci][k] += m[k] / args.windows
         kv.set(parse_config("none", n))

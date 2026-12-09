@@ -1,0 +1,66 @@
+~/Desktop/kvq/venv/lib/python3.14/site-packages/triton/knobs.py:504: UserWarning: TRITON_DEFAULT_FP_FUSION is unset: defaulting to FP fusion ENABLED for backward compatibility in Triton 3.9. The default will change to DISABLED in Triton 3.10; set TRITON_DEFAULT_FP_FUSION=1 to keep fusion enabled or =0 to adopt the new default early and silence this warning.
+  warn_once(FP_FUSION_DEFAULT_WARNING)
+[transformers] `causal_conv1d_fn` is falling back to its reference PyTorch implementation because `causal_conv1d` is either not installed or doesn't support the device or the arguments of the inputs. This is correct but much slower.
+attention layers with a KV cache: 10 (model layers [3, 7, 11, 15, 19, 23, 27, 31, 35, 39])  device=cuda dtype=float32
+window 1/1 done (326s)
+
+config                  KV size        KL  KL first1/4  KL last1/4     top1  PPL norm PPL shared
+none+q4_0:mxfp4:q4_0:q4_0:fp8:q4_0:q4_0:q4_0:q4_0:q4_0/q4_0:q4_0:mxfp4:q4_0:fp8:nvfp4:q4_0:q4_0:mxfp4:q4_0    30.1%   0.00685      0.00864     0.00550   95.99%    12.552     12.578
+none+q4_0:mxfp4:q4_0:q4_0:q4_0:q4_0:mxfp4:q4_0:q4_0:q4_0/q4_0:q4_0:mxfp4:q4_0:q4_0:nvfp4:nvfp4:q4_0:mxfp4:mxfp4    27.7%   0.00966      0.01221     0.00814   95.20%    12.552     12.589
+none+nvfp4/fp8            39.1%   0.00660      0.00810     0.00552   95.99%    12.552     12.562
+none+nvfp4/nvfp4          28.1%   0.01043      0.01265     0.00868   95.10%    12.552     12.582
+
+Can a linear map recover it? held-out R^2 (source -> target), 'as-is' = copy the source unchanged
+src->tgt    K lin  K as-is   V lin  V as-is
+  0->1      0.508   -1.710   0.486   -2.041
+  0->2      0.313   -1.641   0.253   -2.573
+  0->3      0.254   -1.262   0.181   -2.429
+  0->4      0.176   -1.399   0.054   -3.333
+  0->5      0.181   -1.183   0.175   -1.051
+  0->6      0.364   -1.179   0.383   -1.360
+  0->7      0.260   -1.207   0.265   -0.979
+  0->8      0.294   -1.184   0.107   -0.603
+  0->9      0.335   -1.139   0.221   -1.186
+  1->2      0.544   -1.758   0.444   -2.430
+  1->3      0.430   -1.323   0.311   -2.474
+  1->4      0.339   -1.528   0.183   -3.152
+  1->5      0.311   -1.311   0.264   -0.991
+  1->6      0.454   -1.181   0.372   -1.259
+  1->7      0.371   -1.205   0.313   -0.950
+  1->8      0.370   -1.269   0.084   -0.567
+  1->9      0.370   -1.287   0.161   -1.160
+  2->3      0.616   -1.352   0.527   -2.721
+  2->4      0.537   -1.515   0.308   -3.515
+  2->5      0.457   -1.348   0.373   -1.031
+  2->6      0.450   -1.191   0.255   -1.463
+  2->7      0.454   -1.204   0.243   -1.116
+  2->8      0.389   -1.311   0.001   -0.654
+  2->9      0.307   -1.352   0.060   -1.258
+  3->4      0.701   -1.791   0.354   -4.162
+  3->5      0.591   -1.523   0.476   -1.252
+  3->6      0.540   -1.435   0.253   -1.743
+  3->7      0.529   -1.407   0.241   -1.231
+  3->8      0.450   -1.530  -0.023   -0.798
+  3->9      0.355   -1.457   0.047   -1.213
+  4->5      0.664   -1.496   0.434   -0.921
+  4->6      0.463   -1.357   0.178   -1.231
+  4->7      0.526   -1.414   0.234   -0.875
+  4->8      0.408   -1.513  -0.006   -0.510
+  4->9      0.278   -1.540   0.014   -1.130
+  5->6      0.575   -1.446   0.317   -3.834
+  5->7      0.610   -1.535   0.281   -2.595
+  5->8      0.483   -1.567  -0.021   -1.806
+  5->9      0.335   -1.617   0.060   -2.307
+  6->7      0.760   -1.600   0.482   -1.107
+  6->8      0.698   -1.590   0.403   -0.709
+  6->9      0.548   -1.726   0.356   -1.222
+  7->8      0.713   -1.692   0.166   -1.025
+  7->9      0.486   -1.605   0.188   -1.535
+  8->9      0.530   -1.559   0.270   -1.638
+
+* Lowest damage: none+nvfp4/fp8 (KL 0.00660, cache 39.1% of normal).
+* Highest damage: none+nvfp4/nvfp4 (KL 0.01043).
+* Plans under 0.01 KL with no training: none+q4_0:mxfp4:q4_0:q4_0:fp8:q4_0:q4_0:q4_0:q4_0:q4_0/q4_0:q4_0:mxfp4:q4_0:fp8:nvfp4:q4_0:q4_0:mxfp4:q4_0 (30% cache), none+q4_0:mxfp4:q4_0:q4_0:q4_0:q4_0:mxfp4:q4_0:q4_0:q4_0/q4_0:q4_0:mxfp4:q4_0:q4_0:nvfp4:nvfp4:q4_0:mxfp4:mxfp4 (28% cache), none+nvfp4/fp8 (39% cache)
+* Adjacent layers, held-out R^2 of a fitted linear map (K / V): 0->1: 0.51 / 0.49; 1->2: 0.54 / 0.44; 2->3: 0.62 / 0.53; 3->4: 0.70 / 0.35; 4->5: 0.66 / 0.43; 5->6: 0.57 / 0.32; 6->7: 0.76 / 0.48; 7->8: 0.71 / 0.17; 8->9: 0.53 / 0.27.
+
+report written to q4long/rep_16384.md
