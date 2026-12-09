@@ -8,7 +8,7 @@ Model: `Qwen4-35B-A3B-FP8` (40 layers, 10 with a KV cache, 2 KV heads x 256, 256
 3. **GGUF + llama.cpp: works for the Q4_K_XL file already on the server** (Dec 3 llama.cpp build knows `qwen4exp`): 3050 with `-ot exps=CPU`, about 30 s per 4096-token pass. The Q8_0, engram Q8_0 and MTP Q8_0 files are still downloading (about 6.5 MB/s, 84 GB in total), so they are not tested.
 
 ## Why the usual metric does not work on this model
-- In bf16 any change to K/V, even 1e-3 relative noise, gives KL about 0.05 and 94-96% top-1 against the reference, and fp8 gives the same as nvfp4 (`short2k*.log`, `smoke2.log`). Same-config repeat runs are exact (KL 0), so this is not nondeterminism.
+- In bf16 any change to K/V, even 1e-3 relative noise, gives KL about 0.05 and 94-96% top-1 against the reference, and fp8 (KL 0.106) is within 20% of nvfp4/nvfp4 (0.127) (`short2k*.log`, `smoke2.log`). Same-config repeat runs are exact (KL 0), so this is not nondeterminism.
 - Cause: MoE expert routing flips. With the expert choice replayed from the reference pass, 1e-3 noise gives KL 0.0000, fp8/fp8 0.0006 (top-1 99.5%) and nvfp4/nvfp4 0.0068 (98.3%) at 8192 tokens (`freeze_b.log`). Freezing only the sparse token selection changes nothing (`freeze_a.log`).
 - llama.cpp shows the same floor: f16 vs f16 gives KLD 0.053 / same-top-p 94.8% (`kl_f16.log`). With 2 chunks x 4096: bf16 0.083, q8_0 0.087 (PPL ratio 1.006 +/- 0.009), q4_0 0.110 (1.028 +/- 0.011). The cache-format effect is at or below the routing-noise floor in end-to-end terms.
 - So the scan below isolates the cache-format effect: fp32 compute (`--dtype float32`), expert choice and token selection replayed from the reference pass (`--freeze-routing --freeze-selection`). The end-to-end routing noise is a separate, larger effect that the cache format barely changes. fp32 needs the 12 GB card (the 3050 only fits 4096 tokens).
@@ -27,7 +27,7 @@ Layer = attention layer ordinal 0-9 (model layers 3, 7, ..., 39).
 | 7 | 0.03 / 0.41 / 0.29 / 0.82 | 0.02 / 0.30 / 0.27 / 0.51 |
 | 8 | 0.02 / 0.19 / 0.13 / 0.44 | 0.01 / 0.08 / 0.13 / 0.20 |
 | 9 | 0.04 / 0.35 / 0.27 / 0.73 | 0.02 / 0.24 / 0.20 / 0.44 |
-The sensitive spot differs from the 0.8B/2B/4B models: the last layer is the *least* sensitive here; layer 4 (model layer 19) is the one that needs fp8 for both K and V, and layer 0 K is next.
+The sensitive spot differs from the 0.8B/2B/4B models: the last layer is not special here (layers 6 and 8 are less sensitive); layer 4 (model layer 19) is the one that needs fp8 for both K and V, and layer 0 K is next.
 
 ## Knapsack allocations, validated (fp32, frozen; 4 chunks at 8192 on the 3060, 4 other chunks at 4096 on the 3050; mean top-1 / chunks under 97%)
 | KV size | 8K chunks | 4K chunks | allocation (K / V per attention layer) |
