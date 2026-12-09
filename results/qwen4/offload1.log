@@ -1,0 +1,41 @@
+[transformers] FP8 quantized models is only supported on GPUs with compute capability >= 8.9 (e.g 4090/H100), actual = `8.6`. We will default to dequantizing the model to bf16. Feel free to use a different quantization method like bitsandbytes or torchao
+
+Traceback (most recent call last):
+  File "~/Desktop/kvq/q4/try_offload.py", line 5, in <module>
+    m=AutoModelForCausalLM.from_pretrained(p, dtype=torch.bfloat16, device_map="auto",
+        max_memory={0:"10GiB",1:"6GiB","cpu":"38GiB"})
+  File "~/Desktop/kvq/venv/lib/python3.14/site-packages/transformers/models/auto/auto_factory.py", line 471, in from_pretrained
+    return model_class.from_pretrained(
+           ~~~~~~~~~~~~~~~~~~~~~~~~~~~^
+        pretrained_model_name_or_path, *model_args, config=config, **hub_kwargs, **kwargs
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    )
+    ^
+  File "~/Desktop/kvq/venv/lib/python3.14/site-packages/transformers/modeling_utils.py", line 4491, in from_pretrained
+    loading_info, disk_offload_index = cls._load_pretrained_model(
+                                       ~~~~~~~~~~~~~~~~~~~~~~~~~~^
+        model, state_dict, checkpoint_files, load_config
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    )
+    ^
+  File "~/Desktop/kvq/venv/lib/python3.14/site-packages/transformers/modeling_utils.py", line 4638, in _load_pretrained_model
+    loading_info, disk_offload_index = convert_and_load_state_dict_in_model(
+                                       ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^
+        model=model,
+        ^^^^^^^^^^^^
+    ...<2 lines>...
+        disk_offload_index=disk_offload_index,
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    )
+    ^
+  File "~/Desktop/kvq/venv/lib/python3.14/site-packages/transformers/core_model_loading.py", line 1992, in convert_and_load_state_dict_in_model
+    disk_offload_index = offload_and_maybe_resave_param(
+        target_name, param, loading_info, disk_offload_folder, disk_offload_index, mapping
+    )
+  File "~/Desktop/kvq/venv/lib/python3.14/site-packages/transformers/core_model_loading.py", line 1632, in offload_and_maybe_resave_param
+    disk_offload_index = offload_weight(param, target_name, disk_offload_folder, disk_offload_index)
+  File "~/Desktop/kvq/venv/lib/python3.14/site-packages/transformers/integrations/accelerate.py", line 533, in offload_weight
+    raise ValueError(
+    ...<4 lines>...
+    )
+ValueError: The current `device_map` had weights offloaded to the disk, which needed to be re-saved. This is either because the weights are not in `safetensors` format, or because the model uses an internal weight format different than the one saved (i.e. most MoE models). Please provide an `offload_folder` for them in `from_pretrained`.

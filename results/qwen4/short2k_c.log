@@ -1,0 +1,69 @@
+~/Desktop/kvq/venv/lib/python3.14/site-packages/triton/knobs.py:504: UserWarning: TRITON_DEFAULT_FP_FUSION is unset: defaulting to FP fusion ENABLED for backward compatibility in Triton 3.9. The default will change to DISABLED in Triton 3.10; set TRITON_DEFAULT_FP_FUSION=1 to keep fusion enabled or =0 to adopt the new default early and silence this warning.
+  warn_once(FP_FUSION_DEFAULT_WARNING)
+[transformers] `causal_conv1d_fn` is falling back to its reference PyTorch implementation because `causal_conv1d` is either not installed or doesn't support the device or the arguments of the inputs. This is correct but much slower.
+attention layers with a KV cache: 10 (model layers [3, 7, 11, 15, 19, 23, 27, 31, 35, 39])  device=cuda dtype=bfloat16
+window 1/2 done (151s)
+window 2/2 done (284s)
+
+config                  KV size        KL  KL first1/4  KL last1/4     top1  PPL norm PPL shared
+none                     100.0%   0.00000      0.00000     0.00000  100.00%     1.569      1.569
+none+jit4/jit4           100.0%   0.00000      0.00000     0.00000  100.00%     1.569      1.569
+none+jit3/jit3           100.0%   0.05021      0.06104     0.06383   96.21%     1.569      1.549
+none+jit2/jit2           100.0%   0.04942      0.06027     0.06009   95.90%     1.569      1.543
+none+jit3/none           100.0%   0.04815      0.05888     0.05801   96.26%     1.569      1.556
+
+Can a linear map recover it? held-out R^2 (source -> target), 'as-is' = copy the source unchanged
+src->tgt    K lin  K as-is   V lin  V as-is
+  0->1     -0.133   -1.706  -0.071   -2.195
+  0->2     -0.434   -1.504  -1.226   -2.844
+  0->3     -0.610   -1.287  -0.866   -2.925
+  0->4     -0.716   -1.320  -1.057   -4.151
+  0->5     -0.680   -1.279  -0.950   -1.083
+  0->6     -0.426   -1.208  -0.596   -1.385
+  0->7     -0.559   -1.260  -0.845   -0.905
+  0->8     -0.583   -1.202  -1.334   -0.682
+  0->9     -0.388   -1.191  -0.871   -1.396
+  1->2      0.131   -1.592  -0.208   -2.521
+  1->3     -0.123   -1.398  -0.423   -2.772
+  1->4     -0.265   -1.449  -0.729   -3.835
+  1->5     -0.339   -1.412  -0.613   -1.035
+  1->6     -0.169   -1.257  -0.750   -1.258
+  1->7     -0.263   -1.245  -0.675   -0.873
+  1->8     -0.349   -1.259  -1.344   -0.610
+  1->9     -0.306   -1.261  -0.993   -1.328
+  2->3      0.332   -1.438   0.194   -3.151
+  2->4      0.176   -1.448  -0.347   -4.129
+  2->5      0.008   -1.438  -0.388   -1.031
+  2->6     -0.065   -1.291  -0.778   -1.399
+  2->7     -0.017   -1.289  -0.705   -0.968
+  2->8     -0.193   -1.343  -1.314   -0.696
+  2->9     -0.344   -1.367  -1.061   -1.403
+  3->4      0.487   -1.678  -0.316   -5.013
+  3->5      0.352   -1.650  -0.249   -1.222
+  3->6      0.189   -1.544  -0.885   -1.713
+  3->7      0.183   -1.477  -0.840   -1.100
+  3->8     -0.028   -1.536  -1.572   -0.890
+  3->9     -0.301   -1.594  -1.333   -1.346
+  4->5      0.536   -1.629  -0.028   -0.947
+  4->6      0.161   -1.527  -0.845   -1.201
+  4->7      0.273   -1.555  -0.774   -0.768
+  4->8      0.022   -1.568  -1.446   -0.529
+  4->9     -0.330   -1.619  -1.330   -1.301
+  5->6      0.355   -1.622  -0.495   -4.431
+  5->7      0.434   -1.615  -0.552   -2.775
+  5->8      0.175   -1.648  -1.297   -2.385
+  5->9     -0.287   -1.594  -1.081   -2.862
+  6->7      0.725   -1.587  -0.132   -1.104
+  6->8      0.603   -1.713  -0.474   -0.863
+  6->9      0.181   -1.670  -0.490   -1.452
+  7->8      0.623   -1.667  -0.658   -1.262
+  7->9      0.066   -1.621  -0.768   -1.844
+  8->9      0.181   -1.553  -1.272   -1.793
+
+* Lowest damage: none+jit4/jit4 (KL 0.00000, cache 100.0% of normal).
+* Highest damage: none+jit3/jit3 (KL 0.05021).
+* Plans under 0.01 KL with no training: none+jit4/jit4 (100% cache)
+* WARNING: the linear fit used only 1024 tokens for a map with about 512 inputs; with --seq-len under 8192 the R^2 table is unreliable (negative values are overfitting).
+* Adjacent layers, held-out R^2 of a fitted linear map (K / V): 0->1: -0.13 / -0.07; 1->2: 0.13 / -0.21; 2->3: 0.33 / 0.19; 3->4: 0.49 / -0.32; 4->5: 0.54 / -0.03; 5->6: 0.35 / -0.49; 6->7: 0.73 / -0.13; 7->8: 0.62 / -0.66; 8->9: 0.18 / -1.27.
+
+report written to q4/short2k_c.md

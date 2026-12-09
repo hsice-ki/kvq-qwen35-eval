@@ -437,5 +437,17 @@ def main():
     kv.remove()
 
 
+# Control formats for noise-floor checks: multiply every value by (1 + eps * N(0,1)). Not real storage formats.
+def _jitter(eps):
+    def f(x):
+        return x * (1 + eps * torch.randn_like(x, dtype=torch.float32)).to(x.dtype)
+    return f
+
+
+for _n, _e in (("jit4", 1e-4), ("jit3", 1e-3), ("jit2", 1e-2)):
+    FORMATS[_n] = _jitter(_e)
+    BITS[_n] = 16
+
+
 if __name__ == "__main__":
     main()

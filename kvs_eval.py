@@ -161,7 +161,9 @@ class KVShare:
         self._orig = mod.apply_rotary_pos_emb
         outer = self
 
-        def rope(q, k, cos, sin, *a, **kw):
+        def rope(q, k=None, cos=None, sin=None, *a, **kw):
+            if k is None:  # q-only calls (e.g. Qwen4's sparse-attention indexer) pass through
+                return outer._orig(q, k, cos, sin, *a, **kw)
             pre = k
             q, k = outer._orig(q, k, cos, sin, *a, **kw)
             o = outer.cur
@@ -245,6 +247,16 @@ def final_hidden(model, ids):
     return cap.h[0]
 
 
+def _logits(h, W):
+    """h @ W.T in float32. A bf16 W with a float32 h is expanded block by block so the hidden state is not rounded to bf16."""
+    if W.dtype == torch.float32 or W.dtype == h.dtype:
+        return (h.to(W.dtype) @ W.T).float()
+    out = torch.empty(h.shape[0], W.shape[0], device=h.device, dtype=torch.float32)
+    for v in range(0, W.shape[0], 32768):
+        out[:, v:v + 32768] = h.float() @ W[v:v + 32768].float().T
+    return out
+
+
 @torch.no_grad()
 def compare(h_ref, h_q, W, ids, chunk=256):
     n = ids.shape[1] - 1
@@ -254,8 +266,8 @@ def compare(h_ref, h_q, W, ids, chunk=256):
     tgt = ids[0, 1:]
     for i in range(0, n, chunk):
         j = min(i + chunk, n)
-        lr = torch.log_softmax((h_ref[i:j].to(W.dtype) @ W.T).float(), -1)
-        lq = torch.log_softmax((h_q[i:j].to(W.dtype) @ W.T).float(), -1)
+        lr = torch.log_softmax(_logits(h_ref[i:j], W), -1)
+        lq = torch.log_softmax(_logits(h_q[i:j], W), -1)
         kl[i:j] = (lr.exp() * (lr - lq)).sum(-1)
         top1 += int((lr.argmax(-1) == lq.argmax(-1)).sum())
         t = tgt[i:j].unsqueeze(-1)
@@ -268,6 +280,10 @@ def compare(h_ref, h_q, W, ids, chunk=256):
 
 def load_model(name, dtype, device):
     from transformers import AutoModelForCausalLM
+    if "qwen4" in os.path.basename(name.rstrip("/")).lower():
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import q4_stream
+        return q4_stream.load_streaming(name, device, dtype)
     try:
         model = AutoModelForCausalLM.from_pretrained(name, dtype=dtype)
     except TypeError:
@@ -423,6 +439,8 @@ def main():
     ap.add_argument("--dtype", default="bfloat16", choices=["bfloat16", "float16", "float32"])
     ap.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     ap.add_argument("--report", default="kvs_findings.md")
+    ap.add_argument("--freeze-routing", action="store_true", help="Qwen4 only: also replay the MoE expert choice of the reference pass")
+    ap.add_argument("--freeze-selection", action="store_true", help="Qwen4 only: replay the reference pass's sparse-attention token selection in every config")
     ap.add_argument("--head-bf16", action="store_true", help="keep the output matrix in bf16 for the KL/top-1 comparison (saves memory on big-vocab models)")
     ap.add_argument("--selftest", action="store_true")
     ap.add_argument("--tiny", action="store_true", help="random tiny Qwen3.5 model, checks the plumbing only")
@@ -463,6 +481,10 @@ def main():
 
     kv = KVShare(model, fmts)
     n = kv.n
+    sel = None
+    if args.freeze_selection or args.freeze_routing:
+        import q4_stream
+        sel = q4_stream.FreezeSelection(model, routing=args.freeze_routing)
     if n < 2:
         sys.exit("Need at least 2 attention layers to share between.")
     print(f"attention layers with a KV cache: {n} (model layers {kv.abs_idx})  device={args.device} dtype={args.dtype}")
@@ -499,7 +521,11 @@ def main():
         ids = all_ids[:, w * args.seq_len:(w + 1) * args.seq_len].to(args.device)
         kv.set(parse_config("none", n))
         kv.record = (w == 0)
+        if sel:
+            sel.set("record")
         h_ref = final_hidden(model, ids)
+        if sel:
+            sel.set("replay")
         kv.record = False
         if w == 0:
             sim = similarity_table(kv)
@@ -512,6 +538,8 @@ def main():
             for k in keys:
                 sums[ci][k] += m[k] / args.windows
         kv.set(parse_config("none", n))
+        if sel:
+            sel.set("off")
         print(f"window {w + 1}/{args.windows} done ({time.time() - t0:.0f}s)", flush=True)
 
     if kv.calls == 0:
