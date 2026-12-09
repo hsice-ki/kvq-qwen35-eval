@@ -1,0 +1,131 @@
+
+[transformers] Token indices sequence length is longer than the specified maximum sequence length for this model (315943 > 262144). Running this sequence through the model will result in indexing errors
+attention layers with a KV cache: 8 (model layers [3, 7, 11, 15, 19, 23, 27, 31])  device=cuda dtype=bfloat16
+Traceback (most recent call last):
+  File "~/Desktop/kvq/kvs_eval.py", line 584, in <module>
+    main()
+    ~~~~^^
+  File "~/Desktop/kvq/kvs_eval.py", line 502, in main
+    h_ref = final_hidden(model, ids)
+  File "~/Desktop/kvq/venv/lib/python3.14/site-packages/torch/utils/_contextlib.py", line 158, in no_grad
+    return func(*args, **kwargs)
+  File "~/Desktop/kvq/kvs_eval.py", line 242, in final_hidden
+    model(input_ids=ids, use_cache=False)
+    ~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "~/Desktop/kvq/venv/lib/python3.14/site-packages/torch/nn/modules/module.py", line 1787, in _wrapped_call_impl
+    return self._call_impl(*args, **kwargs)
+           ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^
+  File "~/Desktop/kvq/venv/lib/python3.14/site-packages/torch/nn/modules/module.py", line 1798, in _call_impl
+    return forward_call(*args, **kwargs)
+  File "~/Desktop/kvq/venv/lib/python3.14/site-packages/transformers/utils/deprecation.py", line 178, in wrapped_func
+    return func(*args, **kwargs)
+  File "~/Desktop/kvq/venv/lib/python3.14/site-packages/transformers/utils/generic.py", line 1081, in wrapper
+    output = func(self, *args, **kwargs)
+  File "~/Desktop/kvq/venv/lib/python3.14/site-packages/transformers/models/qwen3_5/modeling_qwen3_5.py", line 1785, in forward
+    outputs: BaseModelOutputWithPast = self.model(
+                                       ~~~~~~~~~~^
+        input_ids=input_ids,
+        ^^^^^^^^^^^^^^^^^^^^
+    ...<5 lines>...
+        **kwargs,
+        ^^^^^^^^^
+    )
+    ^
+  File "~/Desktop/kvq/venv/lib/python3.14/site-packages/torch/nn/modules/module.py", line 1787, in _wrapped_call_impl
+    return self._call_impl(*args, **kwargs)
+           ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^
+  File "~/Desktop/kvq/venv/lib/python3.14/site-packages/torch/nn/modules/module.py", line 1798, in _call_impl
+    return forward_call(*args, **kwargs)
+  File "~/Desktop/kvq/venv/lib/python3.14/site-packages/transformers/utils/generic.py", line 1227, in wrapper
+    output = func(self, *args, **kwargs)
+  File "~/Desktop/kvq/venv/lib/python3.14/site-packages/transformers/utils/output_capturing.py", line 362, in wrapper
+    outputs = func(self, *args, **kwargs)
+  File "~/Desktop/kvq/venv/lib/python3.14/site-packages/transformers/utils/deprecation.py", line 178, in wrapped_func
+    return func(*args, **kwargs)
+  File "~/Desktop/kvq/venv/lib/python3.14/site-packages/transformers/models/qwen3_5/modeling_qwen3_5.py", line 1355, in forward
+    hidden_states = decoder_layer(
+        hidden_states,
+    ...<5 lines>...
+        **kwargs,
+    )
+  File "~/Desktop/kvq/venv/lib/python3.14/site-packages/torch/nn/modules/module.py", line 1787, in _wrapped_call_impl
+    return self._call_impl(*args, **kwargs)
+           ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^
+  File "~/Desktop/kvq/venv/lib/python3.14/site-packages/torch/nn/modules/module.py", line 1798, in _call_impl
+    return forward_call(*args, **kwargs)
+  File "~/Desktop/kvq/venv/lib/python3.14/site-packages/transformers/modeling_layers.py", line 124, in forward_with_checkpointing
+    return forward(self, *args, **kwargs)
+  File "~/Desktop/kvq/venv/lib/python3.14/site-packages/transformers/utils/deprecation.py", line 178, in wrapped_func
+    return func(*args, **kwargs)
+  File "~/Desktop/kvq/venv/lib/python3.14/site-packages/transformers/models/qwen3_5/modeling_qwen3_5.py", line 966, in forward
+    hidden_states = self.linear_attn(
+        hidden_states=hidden_states,
+    ...<2 lines>...
+        **kwargs,
+    )
+  File "~/Desktop/kvq/venv/lib/python3.14/site-packages/torch/nn/modules/module.py", line 1787, in _wrapped_call_impl
+    return self._call_impl(*args, **kwargs)
+           ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^
+  File "~/Desktop/kvq/venv/lib/python3.14/site-packages/torch/nn/modules/module.py", line 1798, in _call_impl
+    return forward_call(*args, **kwargs)
+  File "~/Desktop/kvq/venv/lib/python3.14/site-packages/kernels/_internals/layer/layer.py", line 616, in new_forward
+    return orig_forward(self, *args, **kwargs)
+  File "~/Desktop/kvq/venv/lib/python3.14/site-packages/transformers/integrations/accelerate.py", line 1012, in wrapped
+    output = forward_func(self, *args, **kwargs)
+  File "~/Desktop/kvq/venv/lib/python3.14/site-packages/transformers/utils/deprecation.py", line 178, in wrapped_func
+    return func(*args, **kwargs)
+  File "~/Desktop/kvq/venv/lib/python3.14/site-packages/transformers/models/qwen3_5/modeling_qwen3_5.py", line 625, in forward
+    mixed_qkv = causal_conv1d_forward(
+        self.conv1d,
+    ...<4 lines>...
+        **kwargs,
+    )
+  File "~/Desktop/kvq/venv/lib/python3.14/site-packages/torch/nn/modules/module.py", line 1787, in _wrapped_call_impl
+    return self._call_impl(*args, **kwargs)
+           ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^
+  File "~/Desktop/kvq/venv/lib/python3.14/site-packages/torch/nn/modules/module.py", line 1798, in _call_impl
+    return forward_call(*args, **kwargs)
+  File "~/Desktop/kvq/venv/lib/python3.14/site-packages/kernels/_internals/layer/layer.py", line 854, in forward
+    return kernel_func(*args, **kwargs)
+  File "~/Desktop/kvq/venv/lib/python3.14/site-packages/torch/nn/modules/module.py", line 1787, in _wrapped_call_impl
+    return self._call_impl(*args, **kwargs)
+           ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^
+  File "~/Desktop/kvq/venv/lib/python3.14/site-packages/torch/nn/modules/module.py", line 1798, in _call_impl
+    return forward_call(*args, **kwargs)
+  File "~/Desktop/kvq/venv/lib/python3.14/site-packages/kernels/_internals/layer/layer.py", line 856, in forward
+    return func(*args, **kwargs)
+  File "~/Desktop/kvq/venv/lib/python3.14/site-packages/transformers/models/qwen3_5/modeling_qwen3_5.py", line 317, in causal_conv1d_forward
+    hidden_states = causal_conv1d_fn(hidden_states, weight, conv1d.bias, activation=activation, **kwargs)
+  File "~/Desktop/kvq/venv/lib/python3.14/site-packages/torch/nn/modules/module.py", line 1787, in _wrapped_call_impl
+    return self._call_impl(*args, **kwargs)
+           ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^
+  File "~/Desktop/kvq/venv/lib/python3.14/site-packages/torch/nn/modules/module.py", line 1798, in _call_impl
+    return forward_call(*args, **kwargs)
+  File "~/Desktop/kvq/venv/lib/python3.14/site-packages/kernels/_internals/layer/layer.py", line 854, in forward
+    return kernel_func(*args, **kwargs)
+  File "~/Desktop/kvq/venv/lib/python3.14/site-packages/torch/nn/modules/module.py", line 1787, in _wrapped_call_impl
+    return self._call_impl(*args, **kwargs)
+           ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^
+  File "~/Desktop/kvq/venv/lib/python3.14/site-packages/torch/nn/modules/module.py", line 1798, in _call_impl
+    return forward_call(*args, **kwargs)
+  File "~/Desktop/kvq/venv/lib/python3.14/site-packages/kernels/_internals/layer/layer.py", line 856, in forward
+    return func(*args, **kwargs)
+  File "~/Desktop/kvq/venv/lib/python3.14/site-packages/transformers/integrations/hub_kernels.py", line 648, in wrapped
+    return implementation(*args, **kwargs)
+  File "~/Desktop/kvq/venv/lib/python3.14/site-packages/causal_conv1d/causal_conv1d_interface.py", line 117, in causal_conv1d_fn
+    return CausalConv1dFn.apply(
+           ~~~~~~~~~~~~~~~~~~~~^
+        x,
+        ^^
+    ...<6 lines>...
+        activation,
+        ^^^^^^^^^^^
+    )
+    ^
+  File "~/Desktop/kvq/venv/lib/python3.14/site-packages/causal_conv1d/causal_conv1d_interface.py", line 53, in forward
+    out = causal_conv1d_fwd_function(
+        x, weight, bias, seq_idx, initial_states, final_states_out, ctx.activation
+    )
+  File "~/Desktop/kvq/venv/lib/python3.14/site-packages/causal_conv1d/cpp_functions.py", line 103, in causal_conv1d_fwd_function
+    out = torch.empty_like(x)
+torch.OutOfMemoryError: CUDA out of memory. Tried to allocate 1024.00 MiB. GPU 0 has a total capacity of 11.63 GiB of which 961.75 MiB is free. Including non-PyTorch memory, this process has 10.67 GiB memory in use. Of the allocated memory 10.08 GiB is allocated by PyTorch, and 475.14 MiB is reserved by PyTorch but unallocated. If reserved but unallocated memory is large try setting PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True to avoid fragmentation.  See documentation for Memory Management  (https://docs.pytorch.org/docs/stable/notes/cuda.html#optimizing-memory-usage-with-pytorch-cuda-alloc-conf)

@@ -1,0 +1,21 @@
+
+~/Desktop/kvq/venv/lib/python3.14/site-packages/triton/knobs.py:504: UserWarning: TRITON_DEFAULT_FP_FUSION is unset: defaulting to FP fusion ENABLED for backward compatibility in Triton 3.9. The default will change to DISABLED in Triton 3.10; set TRITON_DEFAULT_FP_FUSION=1 to keep fusion enabled or =0 to adopt the new default early and silence this warning.
+  warn_once(FP_FUSION_DEFAULT_WARNING)
+('ARC-Easy', 'none', 71.0, 67.2, 0, 500) (191s)
+('ARC-Easy', 'none+nvfp4/fp8', 71.4, 67.6, 19, 500) (403s)
+('ARC-Easy', 'none+s4nvfp4:s4fp8:s4q4_0:s4fp8:s4fp8:s4q4_0/s4nvfp4:s4fp8:s4nvfp4:s4nvfp4:s4nvfp4:s4fp8', 71.0, 67.2, 16, 500) (613s)
+('ARC-Easy', 'none+none:s4nvfp4:s4nvfp4:s4fp8:s4fp8:s4q4_0/s4q4_0:s4fp8:s4mxfp4:s4nvfp4:s4nvfp4:s4fp8', 70.8, 67.2, 13, 500) (822s)
+('HellaSwag', 'none', 45.0, 56.6, 0, 500) (1012s)
+('HellaSwag', 'none+nvfp4/fp8', 45.4, 56.4, 2, 500) (1224s)
+('HellaSwag', 'none+s4nvfp4:s4fp8:s4q4_0:s4fp8:s4fp8:s4q4_0/s4nvfp4:s4fp8:s4nvfp4:s4nvfp4:s4nvfp4:s4fp8', 46.2, 56.6, 3, 500) (1435s)
+('HellaSwag', 'none+none:s4nvfp4:s4nvfp4:s4fp8:s4fp8:s4q4_0/s4q4_0:s4fp8:s4mxfp4:s4nvfp4:s4nvfp4:s4fp8', 45.4, 56.4, 4, 500) (1646s)
+| set | config | acc | acc_norm | answers changed vs first config | n |
+|---|---|---|---|---|---|
+| ARC-Easy | none | 71.0 | 67.2 | 0 | 500 |
+| ARC-Easy | none+nvfp4/fp8 | 71.4 | 67.6 | 19 | 500 |
+| ARC-Easy | none+s4nvfp4:s4fp8:s4q4_0:s4fp8:s4fp8:s4q4_0/s4nvfp4:s4fp8:s4nvfp4:s4nvfp4:s4nvfp4:s4fp8 | 71.0 | 67.2 | 16 | 500 |
+| ARC-Easy | none+none:s4nvfp4:s4nvfp4:s4fp8:s4fp8:s4q4_0/s4q4_0:s4fp8:s4mxfp4:s4nvfp4:s4nvfp4:s4fp8 | 70.8 | 67.2 | 13 | 500 |
+| HellaSwag | none | 45.0 | 56.6 | 0 | 500 |
+| HellaSwag | none+nvfp4/fp8 | 45.4 | 56.4 | 2 | 500 |
+| HellaSwag | none+s4nvfp4:s4fp8:s4q4_0:s4fp8:s4fp8:s4q4_0/s4nvfp4:s4fp8:s4nvfp4:s4nvfp4:s4nvfp4:s4fp8 | 46.2 | 56.6 | 3 | 500 |
+| HellaSwag | none+none:s4nvfp4:s4nvfp4:s4fp8:s4fp8:s4q4_0/s4q4_0:s4fp8:s4mxfp4:s4nvfp4:s4nvfp4:s4fp8 | 45.4 | 56.4 | 4 | 500 |

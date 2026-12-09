@@ -44,13 +44,16 @@ def main():
     ap.add_argument("--hs")
     ap.add_argument("--n", type=int, default=500)
     ap.add_argument("--configs", required=True)
+    ap.add_argument("--head-bf16", action="store_true")
     ap.add_argument("--report", default="mc.md")
     a = ap.parse_args()
 
     from transformers import AutoTokenizer
     tok = AutoTokenizer.from_pretrained(a.model)
     model = E.load_model(a.model, torch.bfloat16, "cuda")
-    W = model.get_output_embeddings().weight.detach().float()
+    W = model.get_output_embeddings().weight.detach()
+    if not a.head_bf16:
+        W = W.float()
     import kvq_eval
     fmts = {"none": lambda x: x}
     fmts.update(kvq_eval.FORMATS)
@@ -67,7 +70,7 @@ def main():
         o = tok(opt, add_special_tokens=False).input_ids
         x = torch.tensor([c + o], device="cuda")
         h = E.final_hidden(model, x)
-        lp = torch.log_softmax(h[len(c) - 1:len(c) + len(o) - 1].float() @ W.T, -1)
+        lp = torch.log_softmax((h[len(c) - 1:len(c) + len(o) - 1].to(W.dtype) @ W.T).float(), -1)
         return float(lp.gather(-1, torch.tensor(o, device="cuda").unsqueeze(-1)).sum())
 
     t0 = time.time()

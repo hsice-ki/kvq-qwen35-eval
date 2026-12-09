@@ -41,6 +41,7 @@ def main():
     ap.add_argument("--depths", default="0.1,0.3,0.5,0.7,0.9")
     ap.add_argument("--trials", type=int, default=20)
     ap.add_argument("--configs", required=True)
+    ap.add_argument("--head-bf16", action="store_true")
     ap.add_argument("--report", default="passkey.md")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--hard", action="store_true", help="state the key once, use 8 digits")
@@ -49,7 +50,9 @@ def main():
     from transformers import AutoTokenizer
     tok = AutoTokenizer.from_pretrained(args.model)
     model = E.load_model(args.model, torch.bfloat16, "cuda")
-    W = model.get_output_embeddings().weight.detach().float()
+    W = model.get_output_embeddings().weight.detach()
+    if not args.head_bf16:
+        W = W.float()
     text_ids = tok(open(args.text, encoding="utf-8", errors="ignore").read(), add_special_tokens=False).input_ids
 
     fmts = {"none": lambda x: x}
@@ -76,7 +79,7 @@ def main():
                 for cfg in cfgs:
                     kv.set(cfg)
                     h = E.final_hidden(model, x)
-                    pred = (h[n_prompt - 1:len(ids) - 1].float() @ W.T).argmax(-1).tolist()
+                    pred = (h[n_prompt - 1:len(ids) - 1].to(W.dtype) @ W.T).argmax(-1).tolist()
                     ok = pred == ids[n_prompt:]
                     r = res.setdefault((cfg["label"], L, d), [0, 0])
                     r[0] += int(ok)
