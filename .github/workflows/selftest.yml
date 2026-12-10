@@ -27,3 +27,23 @@ jobs:
         run: python kvs_eval.py --selftest
       - name: QAT selftest (LoRA, STE, window mask, exact fold on a tiny random Qwen3.5)
         run: python kvq_qat.py --selftest
+
+  real-model:
+    # Real Qwen3.5-0.8B on CPU (fp32): hook exactness, format ordering, exact fold, window. No GPU on hosted runners.
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - name: Install
+        run: |
+          pip install torch==2.15.0 --index-url https://download.pytorch.org/whl/cpu
+          pip install transformers==5.27.0 pyarrow
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/huggingface
+          key: hf-qwen3.5-0.8b-wikitext2-v1
+      - name: Real-model checks
+        run: python ci_real_model.py
