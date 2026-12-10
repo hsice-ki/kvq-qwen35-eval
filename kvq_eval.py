@@ -219,7 +219,7 @@ for _bits in (2, 3, 4):
 
 # "lm<b>" / "lm<b>_16": no rotation; per block of 32 (or 16) values store an FP8 E4M3 scale that maps the
 # block's largest magnitude onto the top codeword (NF4-style, so outliers are not clipped), and round to the
-# same b-bit Gaussian Lloyd-Max codebook. Bits = b + 8/32 (or b + 8/16).
+# same b-bit Gaussian Lloyd-Max codebook. Bits = b + 8/32 (or b + 8/16, b + 8/64 for "_64").
 def fq_lm(x, bits, block=32):
     _, c, mids = _tq_consts(256, bits, x.device)
     xb = _blocks(x, block)
@@ -230,7 +230,7 @@ def fq_lm(x, bits, block=32):
 
 
 for _bits in (2, 3, 4):
-    for _blk in (32, 16):
+    for _blk in (32, 16, 64):
         _n = f"lm{_bits}" + ("" if _blk == 32 else f"_{_blk}")
         FORMATS[_n] = (lambda b, k: lambda x: fq_lm(x, b, k))(_bits, _blk)
         BITS[_n] = _bits + 8 / _blk
