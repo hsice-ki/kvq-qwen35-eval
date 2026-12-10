@@ -97,6 +97,27 @@ Rank 16, loss = KL to the original model, 4 x 2048 tokens per step.
 - LoRA with a bf16 cache drifts the model (96.3% to 96.9% top-1 against the original). The adapters learn to correct for the noise, and over-correct when it is absent.
 - On the better `lm3/lm4` format (r128 s4, 600 steps, q/k/v/o, mixed data), QAT does not help: moby goes from 96.76 to 96.54, and wikitext from 95.84 to 95.70 (KL 0.00856 to 0.00804). The LoRA-only drift (97.68% with a bf16 cache) cancels what QAT recovers.
 
+## Learned equivalent channel scaling (`--smooth`)
+
+Per-channel scales s on K and V that leave the bf16 model unchanged. K is stored as Q(k·s)/s, and q·k is unchanged because s folds into the `(1 + weight)` of k_norm and 1/s into q_norm. Those weights are shared across heads, so s is per head_dim channel, tied for each RoPE pair. V is stored as Q(v·s)/s, folding into the v_proj rows and o_proj columns. Only the codeword rounding and the FP8 rounding of the scale are straight-through, so s gets a gradient through each block's max (LSQ-style). After training the scales are folded into the weights, and evaluation runs on the folded model. The selftest checks the fold on a tiny random Qwen3.5 in fp32: the unquantized output changes by 1e-6, the quantized output by 7e-7.
+
+That gives about 4.6k parameters on 0.8B, trained with KL to the original model on mixed text: 300 steps, lr 1e-2, 4 x 2048 tokens per step (2B: 8 x 1024).
+
+| model | K/V format | window | KV size at 8192 | moby top-1 before -> after | moby KL | wikitext top-1 before -> after | wikitext KL | bf16 drift after fold |
+|---|---|---|---|---|---|---|---|---|
+| 0.8B | lm3/lm4 | r128 s4 | 24.7% | 96.80 -> **97.25** | 0.00388 -> 0.00271 | 95.84 -> 96.62 | 0.00836 -> 0.00587 | KL 0.00000, top-1 100% |
+| 0.8B | lm3_16/lm4 | r64 s4 | 24.8% | 96.95 -> **97.34** | 0.00350 -> 0.00260 | 95.98 -> 96.56 | 0.00713 -> 0.00596 | |
+| 2B | lm3_16/lm4 | r64 s4 | 24.8% | 97.20 -> **97.68** | 0.00260 -> 0.00207 | 97.06 -> **97.31** | 0.00449 -> 0.00397 | KL 0.00000, top-1 100% |
+| 2B | lm3/lm4 | r128 s4 | 24.7% | 96.94 -> **97.48** | 0.00312 -> 0.00224 | 96.91 -> **97.14** | 0.00540 -> 0.00423 | |
+
+- This is the training method that works. KL falls 20 to 30% and the model does not drift. LoRA QAT on the same formats does not help, because its drift cancels the gain.
+- 2B meets the top-1 target on both texts at under 25%. 0.8B meets it on moby. Wikitext is 0.4 points short.
+- Learned scales range from 0.5 to 2.1.
+
+### Measurement noise
+
+Runs are deterministic: the same config gives identical numbers twice. But float-ulp changes to the quantizer (the `--smooth` path with s = 1 against plain `fq_lm`) move top-1 by up to 0.23 points while KL barely changes (#85). Read top-1 differences under about 0.25 points as noise. The "before" columns above come from the smooth path, so they differ slightly from the post-training tables.
+
 ## Task accuracy (0.8B, lm3/lm4)
 
 Multiple choice uses sinks only and no recent window (the strict case, 23.5% cache): the prompts are short, so a 128-token window would hold the whole prompt in bf16. Passkey uses r128 s4. "bf16" is the original model with a bf16 cache, run through the same window code path.
