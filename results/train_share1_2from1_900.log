@@ -1,0 +1,99 @@
+Loading weights:   0%|          | 0/320 [00:00<?, ?it/s]Loading weights: 100%|██████████| 320/320 [00:00<00:00, 4519.22it/s]
+[transformers] Token indices sequence length is longer than the specified maximum sequence length for this model (315943 > 262144). Running this sequence through the model will result in indexing errors
+~/Desktop/kvq/venv/lib/python3.14/site-packages/triton/knobs.py:504: UserWarning: TRITON_DEFAULT_FP_FUSION is unset: defaulting to FP fusion ENABLED for backward compatibility in Triton 3.9. The default will change to DISABLED in Triton 3.10; set TRITON_DEFAULT_FP_FUSION=1 to keep fusion enabled or =0 to adopt the new default early and silence this warning.
+  warn_once(FP_FUSION_DEFAULT_WARNING)
+src-lora layers: 0
+plan 0-1-1-3-4-5: K-shared [2], V-shared [2], linear adapters, dim 512, params 0.66M, KV size 83.3% fmt none
+BEFORE (identity adapter = plain sharing): KL 0.0899 top1 83.47% PPL 28.52
+step 1/900 loss 0.0884 4s maxmem 5.7GB
+step 11/900 loss 0.0276 41s maxmem 5.7GB
+step 21/900 loss 0.0199 78s maxmem 5.7GB
+step 31/900 loss 0.0180 114s maxmem 5.7GB
+step 41/900 loss 0.0163 151s maxmem 5.7GB
+step 51/900 loss 0.0172 188s maxmem 5.7GB
+step 61/900 loss 0.0137 225s maxmem 5.7GB
+step 71/900 loss 0.0167 261s maxmem 5.7GB
+step 81/900 loss 0.0149 298s maxmem 5.7GB
+step 91/900 loss 0.0132 335s maxmem 5.7GB
+step 101/900 loss 0.0145 372s maxmem 5.7GB
+step 111/900 loss 0.0115 409s maxmem 5.7GB
+step 121/900 loss 0.0115 445s maxmem 5.7GB
+step 131/900 loss 0.0394 482s maxmem 5.7GB
+step 141/900 loss 0.0350 519s maxmem 5.7GB
+step 151/900 loss 0.0179 556s maxmem 5.7GB
+step 161/900 loss 0.0156 593s maxmem 5.7GB
+step 171/900 loss 0.0143 630s maxmem 5.7GB
+step 181/900 loss 0.0251 667s maxmem 5.7GB
+step 191/900 loss 0.0126 704s maxmem 5.7GB
+step 201/900 loss 0.0109 741s maxmem 5.7GB
+step 211/900 loss 0.0117 778s maxmem 5.7GB
+step 221/900 loss 0.0135 814s maxmem 5.7GB
+step 231/900 loss 0.0124 851s maxmem 5.7GB
+step 241/900 loss 0.0125 888s maxmem 5.7GB
+step 251/900 loss 0.0119 925s maxmem 5.7GB
+step 261/900 loss 0.0121 962s maxmem 5.7GB
+step 271/900 loss 0.0102 999s maxmem 5.7GB
+step 281/900 loss 0.0104 1036s maxmem 5.7GB
+step 291/900 loss 0.0111 1073s maxmem 5.7GB
+step 301/900 loss 0.0106 1110s maxmem 5.7GB
+step 311/900 loss 0.0110 1146s maxmem 5.7GB
+step 321/900 loss 0.0118 1183s maxmem 5.7GB
+step 331/900 loss 0.0118 1220s maxmem 5.7GB
+step 341/900 loss 0.0102 1257s maxmem 5.7GB
+step 351/900 loss 0.0099 1294s maxmem 5.7GB
+step 361/900 loss 0.0121 1331s maxmem 5.7GB
+step 371/900 loss 0.0102 1368s maxmem 5.7GB
+step 381/900 loss 0.0094 1405s maxmem 5.7GB
+step 391/900 loss 0.0096 1442s maxmem 5.7GB
+step 401/900 loss 0.0118 1479s maxmem 5.7GB
+step 411/900 loss 0.0107 1515s maxmem 5.7GB
+step 421/900 loss 0.0105 1552s maxmem 5.7GB
+step 431/900 loss 0.0096 1589s maxmem 5.7GB
+step 441/900 loss 0.0109 1626s maxmem 5.7GB
+step 451/900 loss 0.0156 1663s maxmem 5.7GB
+step 461/900 loss 0.0108 1700s maxmem 5.7GB
+step 471/900 loss 0.0098 1737s maxmem 5.7GB
+step 481/900 loss 0.0100 1774s maxmem 5.7GB
+step 491/900 loss 0.0100 1811s maxmem 5.7GB
+step 501/900 loss 0.0099 1848s maxmem 5.7GB
+step 511/900 loss 0.0099 1884s maxmem 5.7GB
+step 521/900 loss 0.0097 1921s maxmem 5.7GB
+step 531/900 loss 0.0152 1958s maxmem 5.7GB
+step 541/900 loss 0.0109 1995s maxmem 5.7GB
+step 551/900 loss 0.0101 2032s maxmem 5.7GB
+step 561/900 loss 0.0102 2069s maxmem 5.7GB
+step 571/900 loss 0.0101 2106s maxmem 5.7GB
+step 581/900 loss 0.0094 2143s maxmem 5.7GB
+step 591/900 loss 0.0105 2180s maxmem 5.7GB
+step 601/900 loss 0.0094 2217s maxmem 5.7GB
+step 611/900 loss 0.0106 2253s maxmem 5.7GB
+step 621/900 loss 0.0100 2290s maxmem 5.7GB
+step 631/900 loss 0.0107 2327s maxmem 5.7GB
+step 641/900 loss 0.0093 2364s maxmem 5.7GB
+step 651/900 loss 0.0096 2401s maxmem 5.7GB
+step 661/900 loss 0.0100 2438s maxmem 5.7GB
+step 671/900 loss 0.0101 2475s maxmem 5.7GB
+step 681/900 loss 0.0086 2512s maxmem 5.7GB
+step 691/900 loss 0.0091 2549s maxmem 5.7GB
+step 701/900 loss 0.0094 2586s maxmem 5.7GB
+step 711/900 loss 0.0095 2622s maxmem 5.7GB
+step 721/900 loss 0.0096 2659s maxmem 5.7GB
+step 731/900 loss 0.0091 2696s maxmem 5.7GB
+step 741/900 loss 0.0092 2733s maxmem 5.7GB
+step 751/900 loss 0.0095 2770s maxmem 5.7GB
+step 761/900 loss 0.0090 2807s maxmem 5.7GB
+step 771/900 loss 0.0094 2844s maxmem 5.7GB
+step 781/900 loss 0.0094 2881s maxmem 5.7GB
+step 791/900 loss 0.0101 2918s maxmem 5.7GB
+step 801/900 loss 0.0089 2954s maxmem 5.7GB
+step 811/900 loss 0.0096 2991s maxmem 5.7GB
+step 821/900 loss 0.0086 3028s maxmem 5.7GB
+step 831/900 loss 0.0093 3065s maxmem 5.7GB
+step 841/900 loss 0.0096 3102s maxmem 5.7GB
+step 851/900 loss 0.0150 3139s maxmem 5.7GB
+step 861/900 loss 0.0090 3176s maxmem 5.7GB
+step 871/900 loss 0.0093 3213s maxmem 5.7GB
+step 881/900 loss 0.0100 3250s maxmem 5.7GB
+step 891/900 loss 0.0103 3287s maxmem 5.7GB
+step 900/900 loss 0.0096 3320s maxmem 5.7GB
+AFTER: KL 0.0157 top1 93.40% PPL 27.06 (normal PPL 26.72)

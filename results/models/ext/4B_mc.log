@@ -1,0 +1,21 @@
+
+~/Desktop/kvq/venv/lib/python3.14/site-packages/triton/knobs.py:504: UserWarning: TRITON_DEFAULT_FP_FUSION is unset: defaulting to FP fusion ENABLED for backward compatibility in Triton 3.9. The default will change to DISABLED in Triton 3.10; set TRITON_DEFAULT_FP_FUSION=1 to keep fusion enabled or =0 to adopt the new default early and silence this warning.
+  warn_once(FP_FUSION_DEFAULT_WARNING)
+('ARC-Easy', 'none', 81.0, 76.4, 0, 500) (199s)
+('ARC-Easy', 'none+nvfp4/fp8', 80.4, 77.0, 6, 500) (414s)
+('ARC-Easy', 'none+s4fp8:s4fp8:s4fp8:s4nvfp4:s4fp8:s4nvfp4:s4nvfp4:s4nvfp4/s4nvfp4:s4fp8:s4nvfp4:s4q4_0:s4nvfp4:s4nvfp4:s4nvfp4:s4fp8', 81.0, 76.6, 4, 500) (629s)
+('ARC-Easy', 'none+none:none:s4fp8:s4fp8:s4fp8:s4nvfp4:s4nvfp4:s4nvfp4/s4nvfp4:s4fp8:s4nvfp4:s4q4_0:s4nvfp4:s4nvfp4:s4nvfp4:s4fp8', 81.2, 76.8, 6, 500) (840s)
+('HellaSwag', 'none', 51.8, 65.8, 0, 500) (1035s)
+('HellaSwag', 'none+nvfp4/fp8', 51.6, 65.6, 11, 500) (1250s)
+('HellaSwag', 'none+s4fp8:s4fp8:s4fp8:s4nvfp4:s4fp8:s4nvfp4:s4nvfp4:s4nvfp4/s4nvfp4:s4fp8:s4nvfp4:s4q4_0:s4nvfp4:s4nvfp4:s4nvfp4:s4fp8', 51.8, 65.8, 9, 500) (1466s)
+('HellaSwag', 'none+none:none:s4fp8:s4fp8:s4fp8:s4nvfp4:s4nvfp4:s4nvfp4/s4nvfp4:s4fp8:s4nvfp4:s4q4_0:s4nvfp4:s4nvfp4:s4nvfp4:s4fp8', 52.0, 66.0, 8, 500) (1679s)
+| set | config | acc | acc_norm | answers changed vs first config | n |
+|---|---|---|---|---|---|
+| ARC-Easy | none | 81.0 | 76.4 | 0 | 500 |
+| ARC-Easy | none+nvfp4/fp8 | 80.4 | 77.0 | 6 | 500 |
+| ARC-Easy | none+s4fp8:s4fp8:s4fp8:s4nvfp4:s4fp8:s4nvfp4:s4nvfp4:s4nvfp4/s4nvfp4:s4fp8:s4nvfp4:s4q4_0:s4nvfp4:s4nvfp4:s4nvfp4:s4fp8 | 81.0 | 76.6 | 4 | 500 |
+| ARC-Easy | none+none:none:s4fp8:s4fp8:s4fp8:s4nvfp4:s4nvfp4:s4nvfp4/s4nvfp4:s4fp8:s4nvfp4:s4q4_0:s4nvfp4:s4nvfp4:s4nvfp4:s4fp8 | 81.2 | 76.8 | 6 | 500 |
+| HellaSwag | none | 51.8 | 65.8 | 0 | 500 |
+| HellaSwag | none+nvfp4/fp8 | 51.6 | 65.6 | 11 | 500 |
+| HellaSwag | none+s4fp8:s4fp8:s4fp8:s4nvfp4:s4fp8:s4nvfp4:s4nvfp4:s4nvfp4/s4nvfp4:s4fp8:s4nvfp4:s4q4_0:s4nvfp4:s4nvfp4:s4nvfp4:s4fp8 | 51.8 | 65.8 | 9 | 500 |
+| HellaSwag | none+none:none:s4fp8:s4fp8:s4fp8:s4nvfp4:s4nvfp4:s4nvfp4/s4nvfp4:s4fp8:s4nvfp4:s4q4_0:s4nvfp4:s4nvfp4:s4nvfp4:s4fp8 | 52.0 | 66.0 | 8 | 500 |

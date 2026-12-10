@@ -1,0 +1,2 @@
+cd ~/Desktop/kvq
+PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True CUDA_VISIBLE_DEVICES=GPU-bc9dfa30-de29-428a-2662-4adf9ac506bf timeout 6000 flock -w 6000 /tmp/gpu-bc9dfa30.lock systemd-run --user --scope -q -p MemoryMax=24G -p MemorySwapMax=0 ./venv/bin/python kvs_passkey.py --model ~/Desktop/models/Qwen4-35B-A3B-FP8 --text moby_tail.txt --lengths 16384 --depths 0.1,0.5,0.9 --trials 4 --hard --configs "$(cat cfgs_Q4_pk.txt)" --report q4pk/hard_16384.md > q4pk/hard_16384.log 2>&1

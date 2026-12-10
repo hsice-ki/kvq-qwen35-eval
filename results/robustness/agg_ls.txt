@@ -1,0 +1,7 @@
+| config | KV | chunks | mean top-1 | min | std | chunks <97 | mean KL |
+|---|---|---|---|---|---|---|---|
+| none+nvfp4:fp8:q4_0:fp8:fp8:q4_0/nvfp4:nvfp4:nvfp4:nvfp4:nvfp4:fp8 | 35.4% | 12 | 97.34 | 96.70 | 0.73 | 7 | 0.00252 |
+| none+nvfp4:fp8:q4_0:nvfp4:fp8:q4_0/nvfp4:nvfp4:nvfp4:nvfp4:mxfp4:fp8 | 33.5% | 12 | 96.96 | 96.10 | 0.83 | 8 | 0.00337 |
+| none+nvfp4:nvfp4:q4_0:nvfp4:fp8:q4_0/nvfp4:nvfp4:nvfp4:nvfp4:mxfp4:fp8 | 31.6% | 12 | 96.75 | 95.95 | 0.90 | 8 | 0.00377 |
+| none+nvfp4:nvfp4:q4_0:nvfp4:q4_0:q4_0/nvfp4:mxfp4:nvfp4:nvfp4:mxfp4:fp8 | 29.7% | 12 | 96.28 | 95.43 | 0.99 | 9 | 0.00526 |
+| none+nvfp4:nvfp4:q4_0:nvfp4:q4_0:q4_0/nvfp4:mxfp4:nvfp4:nvfp4:mxfp4:nvfp4 | 27.9% | 12 | 95.11 | 93.83 | 1.46 | 11 | 0.00820 |

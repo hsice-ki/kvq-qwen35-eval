@@ -1,0 +1,83 @@
+
+[transformers] Token indices sequence length is longer than the specified maximum sequence length for this model (418394 > 262144). Running this sequence through the model will result in indexing errors
+~/Desktop/kvq/venv/lib/python3.14/site-packages/triton/knobs.py:504: UserWarning: TRITON_DEFAULT_FP_FUSION is unset: defaulting to FP fusion ENABLED for backward compatibility in Triton 3.9. The default will change to DISABLED in Triton 3.10; set TRITON_DEFAULT_FP_FUSION=1 to keep fusion enabled or =0 to adopt the new default early and silence this warning.
+  warn_once(FP_FUSION_DEFAULT_WARNING)
+attention layers with a KV cache: 6 (model layers [3, 7, 11, 15, 19, 23])  device=cuda dtype=bfloat16
+window 1/2 done (109s)
+window 2/2 done (215s)
+
+config                  KV size        KL  KL first1/4  KL last1/4     top1  PPL norm PPL shared
+none+fp8:none:none:none:none:none/none:none:none:none:none:none    95.8%   0.00022      0.00021     0.00022   99.35%     3.031      3.031
+none+nvfp4:none:none:none:none:none/none:none:none:none:none:none    94.0%   0.00048      0.00046     0.00047   99.25%     3.031      3.032
+none+q4_0:none:none:none:none:none/none:none:none:none:none:none    94.0%   0.00048      0.00048     0.00046   99.18%     3.031      3.030
+none+mxfp4:none:none:none:none:none/none:none:none:none:none:none    93.9%   0.00083      0.00080     0.00085   99.10%     3.031      3.031
+none+none:fp8:none:none:none:none/none:none:none:none:none:none    95.8%   0.00022      0.00020     0.00022   99.35%     3.031      3.031
+none+none:nvfp4:none:none:none:none/none:none:none:none:none:none    94.0%   0.00073      0.00058     0.00077   98.93%     3.031      3.031
+none+none:q4_0:none:none:none:none/none:none:none:none:none:none    94.0%   0.00153      0.00115     0.00159   98.49%     3.031      3.034
+none+none:mxfp4:none:none:none:none/none:none:none:none:none:none    93.9%   0.00334      0.00298     0.00378   98.11%     3.031      3.039
+none+none:none:fp8:none:none:none/none:none:none:none:none:none    95.8%   0.00020      0.00017     0.00020   99.41%     3.031      3.031
+none+none:none:nvfp4:none:none:none/none:none:none:none:none:none    94.0%   0.00069      0.00052     0.00067   98.99%     3.031      3.033
+none+none:none:q4_0:none:none:none/none:none:none:none:none:none    94.0%   0.00070      0.00059     0.00070   99.06%     3.031      3.032
+none+none:none:mxfp4:none:none:none/none:none:none:none:none:none    93.9%   0.00247      0.00175     0.00309   98.27%     3.031      3.042
+none+none:none:none:fp8:none:none/none:none:none:none:none:none    95.8%   0.00023      0.00020     0.00023   99.41%     3.031      3.031
+none+none:none:none:nvfp4:none:none/none:none:none:none:none:none    94.0%   0.00125      0.00101     0.00137   98.76%     3.031      3.034
+none+none:none:none:q4_0:none:none/none:none:none:none:none:none    94.0%   0.00114      0.00109     0.00115   98.77%     3.031      3.031
+none+none:none:none:mxfp4:none:none/none:none:none:none:none:none    93.9%   0.00225      0.00180     0.00233   98.35%     3.031      3.042
+none+none:none:none:none:fp8:none/none:none:none:none:none:none    95.8%   0.00017      0.00013     0.00018   99.51%     3.031      3.032
+none+none:none:none:none:nvfp4:none/none:none:none:none:none:none    94.0%   0.00119      0.00105     0.00105   99.01%     3.031      3.032
+none+none:none:none:none:q4_0:none/none:none:none:none:none:none    94.0%   0.00157      0.00116     0.00113   98.97%     3.031      3.036
+none+none:none:none:none:mxfp4:none/none:none:none:none:none:none    93.9%   0.00254      0.00194     0.00221   98.57%     3.031      3.039
+none+none:none:none:none:none:fp8/none:none:none:none:none:none    95.8%   0.00007      0.00006     0.00007   99.70%     3.031      3.032
+none+none:none:none:none:none:nvfp4/none:none:none:none:none:none    94.0%   0.00044      0.00043     0.00040   99.20%     3.031      3.033
+none+none:none:none:none:none:q4_0/none:none:none:none:none:none    94.0%   0.00037      0.00033     0.00035   99.28%     3.031      3.033
+none+none:none:none:none:none:mxfp4/none:none:none:none:none:none    93.9%   0.00094      0.00077     0.00090   99.03%     3.031      3.035
+none+none:none:none:none:none:none/fp8:none:none:none:none:none    95.8%   0.00021      0.00021     0.00020   99.43%     3.031      3.031
+none+none:none:none:none:none:none/nvfp4:none:none:none:none:none    94.0%   0.00040      0.00043     0.00037   99.24%     3.031      3.031
+none+none:none:none:none:none:none/q4_0:none:none:none:none:none    94.0%   0.00039      0.00042     0.00037   99.23%     3.031      3.031
+none+none:none:none:none:none:none/mxfp4:none:none:none:none:none    93.9%   0.00080      0.00080     0.00076   98.97%     3.031      3.032
+none+none:none:none:none:none:none/none:fp8:none:none:none:none    95.8%   0.00020      0.00019     0.00020   99.48%     3.031      3.031
+none+none:none:none:none:none:none/none:nvfp4:none:none:none:none    94.0%   0.00067      0.00066     0.00062   98.96%     3.031      3.033
+none+none:none:none:none:none:none/none:q4_0:none:none:none:none    94.0%   0.00090      0.00090     0.00085   98.80%     3.031      3.032
+none+none:none:none:none:none:none/none:mxfp4:none:none:none:none    93.9%   0.00116      0.00113     0.00108   98.86%     3.031      3.034
+none+none:none:none:none:none:none/none:none:fp8:none:none:none    95.8%   0.00014      0.00014     0.00014   99.49%     3.031      3.031
+none+none:none:none:none:none:none/none:none:nvfp4:none:none:none    94.0%   0.00039      0.00034     0.00037   99.26%     3.031      3.033
+none+none:none:none:none:none:none/none:none:q4_0:none:none:none    94.0%   0.00047      0.00046     0.00044   99.21%     3.031      3.032
+none+none:none:none:none:none:none/none:none:mxfp4:none:none:none    93.9%   0.00075      0.00069     0.00076   99.04%     3.031      3.030
+none+none:none:none:none:none:none/none:none:none:fp8:none:none    95.8%   0.00012      0.00012     0.00011   99.56%     3.031      3.031
+none+none:none:none:none:none:none/none:none:none:nvfp4:none:none    94.0%   0.00034      0.00034     0.00032   99.34%     3.031      3.031
+none+none:none:none:none:none:none/none:none:none:q4_0:none:none    94.0%   0.00047      0.00048     0.00047   99.32%     3.031      3.034
+none+none:none:none:none:none:none/none:none:none:mxfp4:none:none    93.9%   0.00081      0.00090     0.00075   98.99%     3.031      3.035
+none+none:none:none:none:none:none/none:none:none:none:fp8:none    95.8%   0.00007      0.00007     0.00007   99.69%     3.031      3.032
+none+none:none:none:none:none:none/none:none:none:none:nvfp4:none    94.0%   0.00025      0.00027     0.00023   99.48%     3.031      3.032
+none+none:none:none:none:none:none/none:none:none:none:q4_0:none    94.0%   0.00047      0.00050     0.00042   99.33%     3.031      3.031
+none+none:none:none:none:none:none/none:none:none:none:mxfp4:none    93.9%   0.00062      0.00060     0.00056   99.13%     3.031      3.033
+none+none:none:none:none:none:none/none:none:none:none:none:fp8    95.8%   0.00010      0.00010     0.00009   99.62%     3.031      3.032
+none+none:none:none:none:none:none/none:none:none:none:none:nvfp4    94.0%   0.00191      0.00206     0.00177   98.33%     3.031      3.036
+none+none:none:none:none:none:none/none:none:none:none:none:q4_0    94.0%   0.00422      0.00438     0.00385   97.58%     3.031      3.048
+none+none:none:none:none:none:none/none:none:none:none:none:mxfp4    93.9%   0.00249      0.00268     0.00227   98.35%     3.031      3.036
+
+Can a linear map recover it? held-out R^2 (source -> target), 'as-is' = copy the source unchanged
+src->tgt    K lin  K as-is   V lin  V as-is
+  0->1      0.418   -1.667   0.411   -2.795
+  0->2      0.120   -1.469   0.194   -2.076
+  0->3      0.194   -1.497   0.442   -1.445
+  0->4      0.446   -2.412   0.580   -1.612
+  0->5      0.509   -1.847   0.468  -14.070
+  1->2      0.510   -1.566   0.525   -1.502
+  1->3      0.503   -1.615   0.578   -1.140
+  1->4      0.607   -2.324   0.499   -1.307
+  1->5      0.583   -1.918   0.442  -13.814
+  2->3      0.684   -1.821   0.552   -1.235
+  2->4      0.647   -2.556   0.293   -1.351
+  2->5      0.574   -2.285   0.329  -14.057
+  3->4      0.765   -2.582   0.732   -1.711
+  3->5      0.666   -2.291   0.607  -14.271
+  4->5      0.829   -1.995   0.748  -15.257
+
+* Lowest damage: none+none:none:none:none:none:fp8/none:none:none:none:none:none (KL 0.00007, cache 95.8% of normal).
+* Highest damage: none+none:none:none:none:none:none/none:none:none:none:none:q4_0 (KL 0.00422).
+* KL grows with position (last quarter > 1.5x first quarter) for: none+none:none:mxfp4:none:none:none/none:none:none:none:none:none.
+* Plans under 0.01 KL with no training: none+fp8:none:none:none:none:none/none:none:none:none:none:none (96% cache), none+nvfp4:none:none:none:none:none/none:none:none:none:none:none (94% cache), none+q4_0:none:none:none:none:none/none:none:none:none:none:none (94% cache), none+mxfp4:none:none:none:none:none/none:none:none:none:none:none (94% cache), none+none:fp8:none:none:none:none/none:none:none:none:none:none (96% cache), none+none:nvfp4:none:none:none:none/none:none:none:none:none:none (94% cache), none+none:q4_0:none:none:none:none/none:none:none:none:none:none (94% cache), none+none:mxfp4:none:none:none:none/none:none:none:none:none:none (94% cache), none+none:none:fp8:none:none:none/none:none:none:none:none:none (96% cache), none+none:none:nvfp4:none:none:none/none:none:none:none:none:none (94% cache), none+none:none:q4_0:none:none:none/none:none:none:none:none:none (94% cache), none+none:none:mxfp4:none:none:none/none:none:none:none:none:none (94% cache), none+none:none:none:fp8:none:none/none:none:none:none:none:none (96% cache), none+none:none:none:nvfp4:none:none/none:none:none:none:none:none (94% cache), none+none:none:none:q4_0:none:none/none:none:none:none:none:none (94% cache), none+none:none:none:mxfp4:none:none/none:none:none:none:none:none (94% cache), none+none:none:none:none:fp8:none/none:none:none:none:none:none (96% cache), none+none:none:none:none:nvfp4:none/none:none:none:none:none:none (94% cache), none+none:none:none:none:q4_0:none/none:none:none:none:none:none (94% cache), none+none:none:none:none:mxfp4:none/none:none:none:none:none:none (94% cache), none+none:none:none:none:none:fp8/none:none:none:none:none:none (96% cache), none+none:none:none:none:none:nvfp4/none:none:none:none:none:none (94% cache), none+none:none:none:none:none:q4_0/none:none:none:none:none:none (94% cache), none+none:none:none:none:none:mxfp4/none:none:none:none:none:none (94% cache), none+none:none:none:none:none:none/fp8:none:none:none:none:none (96% cache), none+none:none:none:none:none:none/nvfp4:none:none:none:none:none (94% cache), none+none:none:none:none:none:none/q4_0:none:none:none:none:none (94% cache), none+none:none:none:none:none:none/mxfp4:none:none:none:none:none (94% cache), none+none:none:none:none:none:none/none:fp8:none:none:none:none (96% cache), none+none:none:none:none:none:none/none:nvfp4:none:none:none:none (94% cache), none+none:none:none:none:none:none/none:q4_0:none:none:none:none (94% cache), none+none:none:none:none:none:none/none:mxfp4:none:none:none:none (94% cache), none+none:none:none:none:none:none/none:none:fp8:none:none:none (96% cache), none+none:none:none:none:none:none/none:none:nvfp4:none:none:none (94% cache), none+none:none:none:none:none:none/none:none:q4_0:none:none:none (94% cache), none+none:none:none:none:none:none/none:none:mxfp4:none:none:none (94% cache), none+none:none:none:none:none:none/none:none:none:fp8:none:none (96% cache), none+none:none:none:none:none:none/none:none:none:nvfp4:none:none (94% cache), none+none:none:none:none:none:none/none:none:none:q4_0:none:none (94% cache), none+none:none:none:none:none:none/none:none:none:mxfp4:none:none (94% cache), none+none:none:none:none:none:none/none:none:none:none:fp8:none (96% cache), none+none:none:none:none:none:none/none:none:none:none:nvfp4:none (94% cache), none+none:none:none:none:none:none/none:none:none:none:q4_0:none (94% cache), none+none:none:none:none:none:none/none:none:none:none:mxfp4:none (94% cache), none+none:none:none:none:none:none/none:none:none:none:none:fp8 (96% cache), none+none:none:none:none:none:none/none:none:none:none:none:nvfp4 (94% cache), none+none:none:none:none:none:none/none:none:none:none:none:q4_0 (94% cache), none+none:none:none:none:none:none/none:none:none:none:none:mxfp4 (94% cache)
+* Adjacent layers, held-out R^2 of a fitted linear map (K / V): 0->1: 0.42 / 0.41; 1->2: 0.51 / 0.52; 2->3: 0.68 / 0.55; 3->4: 0.76 / 0.73; 4->5: 0.83 / 0.75.
+
+report written to sens_code.md

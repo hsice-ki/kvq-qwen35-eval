@@ -1,0 +1,107 @@
+~/Desktop/kvq/venv/lib/python3.14/site-packages/triton/knobs.py:504: UserWarning: TRITON_DEFAULT_FP_FUSION is unset: defaulting to FP fusion ENABLED for backward compatibility in Triton 3.9. The default will change to DISABLED in Triton 3.10; set TRITON_DEFAULT_FP_FUSION=1 to keep fusion enabled or =0 to adopt the new default early and silence this warning.
+  warn_once(FP_FUSION_DEFAULT_WARNING)
+[transformers] `causal_conv1d_fn` is falling back to its reference PyTorch implementation because `causal_conv1d` is either not installed or doesn't support the device or the arguments of the inputs. This is correct but much slower.
+[W1209 15:16:48.033674788 CUDACachingAllocator.cpp:623] expandable_segments: memory mapping failed with OOM on device 0 while trying to map 20971520 bytes (free: 14417920, total: 12490440704).
+[W1209 15:16:56.474033552 CUDACachingAllocator.cpp:623] expandable_segments: memory mapping failed with OOM on device 0 while trying to map 20971520 bytes (free: 16515072, total: 12490440704).
+[W1209 15:17:02.494037478 CUDACachingAllocator.cpp:623] expandable_segments: memory mapping failed with OOM on device 0 while trying to map 20971520 bytes (free: 16515072, total: 12490440704).
+[W1209 15:17:05.929687820 CUDACachingAllocator.cpp:623] expandable_segments: memory mapping failed with OOM on device 0 while trying to map 20971520 bytes (free: 16515072, total: 12490440704).
+[W1209 15:17:10.726705066 CUDACachingAllocator.cpp:623] expandable_segments: memory mapping failed with OOM on device 0 while trying to map 20971520 bytes (free: 16515072, total: 12490440704).
+[W1209 15:17:11.935569860 CUDACachingAllocator.cpp:623] expandable_segments: memory mapping failed with OOM on device 0 while trying to map 20971520 bytes (free: 16515072, total: 12490440704).
+[W1209 15:17:13.375843997 CUDACachingAllocator.cpp:623] expandable_segments: memory mapping failed with OOM on device 0 while trying to map 20971520 bytes (free: 16515072, total: 12490440704).
+[W1209 15:17:14.987753394 CUDACachingAllocator.cpp:623] expandable_segments: memory mapping failed with OOM on device 0 while trying to map 20971520 bytes (free: 18612224, total: 12490440704).
+[W1209 15:17:14.991128428 CUDACachingAllocator.cpp:623] expandable_segments: memory mapping failed with OOM on device 0 while trying to map 20971520 bytes (free: 18612224, total: 12490440704).
+attention layers with a KV cache: 10 (model layers [3, 7, 11, 15, 19, 23, 27, 31, 35, 39])  device=cuda dtype=float32
+Traceback (most recent call last):
+  File "~/Desktop/kvq/kvs_eval.py", line 617, in <module>
+    main()
+    ~~~~^^
+  File "~/Desktop/kvq/kvs_eval.py", line 528, in main
+    h_ref = final_hidden(model, ids)
+  File "~/Desktop/kvq/venv/lib/python3.14/site-packages/torch/utils/_contextlib.py", line 158, in no_grad
+    return func(*args, **kwargs)
+  File "~/Desktop/kvq/kvs_eval.py", line 244, in final_hidden
+    model(input_ids=ids, use_cache=False)
+    ~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "~/Desktop/kvq/venv/lib/python3.14/site-packages/torch/nn/modules/module.py", line 1787, in _wrapped_call_impl
+    return self._call_impl(*args, **kwargs)
+           ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^
+  File "~/Desktop/kvq/venv/lib/python3.14/site-packages/torch/nn/modules/module.py", line 1798, in _call_impl
+    return forward_call(*args, **kwargs)
+  File "~/Desktop/kvq/venv/lib/python3.14/site-packages/transformers/utils/generic.py", line 1081, in wrapper
+    output = func(self, *args, **kwargs)
+  File "~/Desktop/kvq/venv/lib/python3.14/site-packages/transformers/utils/deprecation.py", line 178, in wrapped_func
+    return func(*args, **kwargs)
+  File "~/Desktop/kvq/venv/lib/python3.14/site-packages/transformers/models/qwen4_moe/modeling_qwen4_moe.py", line 2535, in forward
+    outputs: MoeModelOutputWithPast = self.model(
+                                      ~~~~~~~~~~^
+        input_ids=input_ids,
+        ^^^^^^^^^^^^^^^^^^^^
+    ...<5 lines>...
+        **kwargs,
+        ^^^^^^^^^
+    )
+    ^
+  File "~/Desktop/kvq/venv/lib/python3.14/site-packages/torch/nn/modules/module.py", line 1787, in _wrapped_call_impl
+    return self._call_impl(*args, **kwargs)
+           ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^
+  File "~/Desktop/kvq/venv/lib/python3.14/site-packages/torch/nn/modules/module.py", line 1798, in _call_impl
+    return forward_call(*args, **kwargs)
+  File "~/Desktop/kvq/venv/lib/python3.14/site-packages/transformers/utils/generic.py", line 1227, in wrapper
+    output = func(self, *args, **kwargs)
+  File "~/Desktop/kvq/venv/lib/python3.14/site-packages/transformers/utils/output_capturing.py", line 362, in wrapper
+    outputs = func(self, *args, **kwargs)
+  File "~/Desktop/kvq/venv/lib/python3.14/site-packages/transformers/utils/deprecation.py", line 178, in wrapped_func
+    return func(*args, **kwargs)
+  File "~/Desktop/kvq/venv/lib/python3.14/site-packages/transformers/models/qwen4_moe/modeling_qwen4_moe.py", line 1668, in forward
+    hidden_states = decoder_layer(
+        hidden_states,
+    ...<5 lines>...
+        **kwargs,
+    )
+  File "~/Desktop/kvq/venv/lib/python3.14/site-packages/torch/nn/modules/module.py", line 1787, in _wrapped_call_impl
+    return self._call_impl(*args, **kwargs)
+           ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^
+  File "~/Desktop/kvq/venv/lib/python3.14/site-packages/torch/nn/modules/module.py", line 1893, in _call_impl
+    return inner()
+  File "~/Desktop/kvq/venv/lib/python3.14/site-packages/torch/nn/modules/module.py", line 1841, in inner
+    result = forward_call(*args, **kwargs)
+  File "~/Desktop/kvq/venv/lib/python3.14/site-packages/transformers/modeling_layers.py", line 124, in forward_with_checkpointing
+    return forward(self, *args, **kwargs)
+  File "~/Desktop/kvq/venv/lib/python3.14/site-packages/transformers/utils/deprecation.py", line 178, in wrapped_func
+    return func(*args, **kwargs)
+  File "~/Desktop/kvq/venv/lib/python3.14/site-packages/transformers/models/qwen4_moe/modeling_qwen4_moe.py", line 1559, in forward
+    hidden_states, _ = self.self_attn(
+                       ~~~~~~~~~~~~~~^
+        hidden_states,
+        ^^^^^^^^^^^^^^
+    ...<3 lines>...
+        **kwargs,
+        ^^^^^^^^^
+    )
+    ^
+  File "~/Desktop/kvq/venv/lib/python3.14/site-packages/torch/nn/modules/module.py", line 1787, in _wrapped_call_impl
+    return self._call_impl(*args, **kwargs)
+           ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^
+  File "~/Desktop/kvq/venv/lib/python3.14/site-packages/torch/nn/modules/module.py", line 1893, in _call_impl
+    return inner()
+  File "~/Desktop/kvq/venv/lib/python3.14/site-packages/torch/nn/modules/module.py", line 1841, in inner
+    result = forward_call(*args, **kwargs)
+  File "~/Desktop/kvq/venv/lib/python3.14/site-packages/transformers/utils/deprecation.py", line 178, in wrapped_func
+    return func(*args, **kwargs)
+  File "~/Desktop/kvq/venv/lib/python3.14/site-packages/transformers/models/qwen4_moe/modeling_qwen4_moe.py", line 1476, in forward
+    attn_output, attn_weights = attention_interface(
+                                ~~~~~~~~~~~~~~~~~~~^
+        self,
+        ^^^^^
+    ...<7 lines>...
+        **kwargs,
+        ^^^^^^^^^
+    )
+    ^
+  File "~/Desktop/kvq/venv/lib/python3.14/site-packages/transformers/integrations/sdpa_attention.py", line 183, in sdpa_attention_forward
+    attn_output = torch.nn.functional.scaled_dot_product_attention(
+        query,
+    ...<6 lines>...
+        **sdpa_kwargs,
+    )
+torch.OutOfMemoryError: CUDA out of memory. Tried to allocate 384.00 MiB. GPU 0 has a total capacity of 11.63 GiB of which 97.75 MiB is free. Including non-PyTorch memory, this process has 11.52 GiB memory in use. Of the allocated memory 11.23 GiB is allocated by PyTorch, and 157.80 MiB is reserved by PyTorch but unallocated. expandable_segments is enabled. If instead the process is running out of virtual address space (VSZ), expandable segments may be over-reserving VA (each segment reserves ~9/8 of device memory, times the number of streams); reduce it via PYTORCH_CUDA_ALLOC_CONF expandable_segments_reserve / expandable_segments_reserve_by_class.

@@ -1,0 +1,15 @@
+a_s1_900
+none size 83.3% KL 0.0157 top1 93.41% PPL 27.08
+nvfp4:fp8:q4...nvfp4:fp8:nvfp4:nvfp4:nvfp4:fp8 size 32.6% KL 0.0173 top1 93.10% PPL 27.10
+fp8:nvfp4:nv...q4_0:nvfp4:nvfp4:nvfp4:nvfp4:fp8 size 30.7% KL 0.0175 top1 92.99% PPL 27.15
+nvfp4:nvfp4:...q4_0:nvfp4:nvfp4:nvfp4:nvfp4:fp8 size 28.9% KL 0.0178 top1 93.00% PPL 27.16
+a_s1_q
+none size 83.3% KL 0.0175 top1 92.90% PPL 27.12
+nvfp4:fp8:q4...nvfp4:fp8:nvfp4:nvfp4:nvfp4:fp8 size 32.6% KL 0.0191 top1 92.75% PPL 27.14
+fp8:nvfp4:nv...q4_0:nvfp4:nvfp4:nvfp4:nvfp4:fp8 size 30.7% KL 0.0192 top1 92.60% PPL 27.17
+nvfp4:nvfp4:...q4_0:nvfp4:nvfp4:nvfp4:nvfp4:fp8 size 28.9% KL 0.0195 top1 92.58% PPL 27.18
+a_s1
+none size 83.3% KL 0.0180 top1 92.94% PPL 27.14
+nvfp4:fp8:q4...nvfp4:fp8:nvfp4:nvfp4:nvfp4:fp8 size 32.6% KL 0.0197 top1 92.79% PPL 27.19
+fp8:nvfp4:nv...q4_0:nvfp4:nvfp4:nvfp4:nvfp4:fp8 size 30.7% KL 0.0200 top1 92.67% PPL 27.20
+nvfp4:nvfp4:...q4_0:nvfp4:nvfp4:nvfp4:nvfp4:fp8 size 28.9% KL 0.0203 top1 92.64% PPL 27.23

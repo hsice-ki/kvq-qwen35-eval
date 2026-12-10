@@ -1,0 +1,13 @@
+| config | KV | chunks | mean top-1 | min | std | chunks <97 | mean KL |
+|---|---|---|---|---|---|---|---|
+| none+none:nvfp4:nvfp4:fp8:fp8:q4_0/q4_0:fp8:mxfp4:nvfp4:nvfp4:fp8 | 41.3% | 16 | 97.44 | 96.71 | 0.76 | 8 | 0.00252 |
+| none+none:s4nvfp4:s4nvfp4:s4fp8:s4fp8:s4q4_0/s4q4_0:s4fp8:s4mxfp4:s4nvfp4:s4nvfp4:s4fp8 | 41.3% | 16 | 97.53 | 96.86 | 0.71 | 5 | 0.00240 |
+| none+nvfp4/fp8 | 39.1% | 16 | 97.13 | 96.26 | 0.82 | 9 | 0.00322 |
+| none+none:nvfp4:nvfp4:fp8:q4_0:q4_0/q4_0:nvfp4:nvfp4:nvfp4:nvfp4:fp8 | 37.8% | 16 | 97.17 | 96.18 | 0.85 | 9 | 0.00304 |
+| none+none:s4nvfp4:s4nvfp4:s4fp8:s4q4_0:s4q4_0/s4q4_0:s4nvfp4:s4nvfp4:s4nvfp4:s4nvfp4:s4fp8 | 37.8% | 16 | 97.25 | 96.29 | 0.83 | 9 | 0.00286 |
+| none+nvfp4:fp8:q4_0:fp8:fp8:q4_0/nvfp4:fp8:nvfp4:nvfp4:nvfp4:fp8 | 37.2% | 16 | 97.40 | 96.68 | 0.72 | 7 | 0.00269 |
+| none+s4nvfp4:s4fp8:s4q4_0:s4fp8:s4fp8:s4q4_0/s4nvfp4:s4fp8:s4nvfp4:s4nvfp4:s4nvfp4:s4fp8 | 37.2% | 16 | 97.51 | 96.81 | 0.72 | 6 | 0.00250 |
+| none+fp8:nvfp4:nvfp4:fp8:fp8:q4_0/q4_0:nvfp4:nvfp4:nvfp4:nvfp4:fp8 | 35.4% | 16 | 97.34 | 96.51 | 0.78 | 8 | 0.00267 |
+| none+s4fp8:s4nvfp4:s4nvfp4:s4fp8:s4fp8:s4q4_0/s4q4_0:s4nvfp4:s4nvfp4:s4nvfp4:s4nvfp4:s4fp8 | 35.4% | 16 | 97.45 | 96.66 | 0.74 | 7 | 0.00247 |
+| none+fp8:nvfp4:nvfp4:fp8:q4_0:q4_0/q4_0:nvfp4:mxfp4:nvfp4:nvfp4:fp8 | 33.5% | 16 | 97.08 | 96.17 | 0.87 | 9 | 0.00321 |
+| none+s4fp8:s4nvfp4:s4nvfp4:s4fp8:s4q4_0:s4q4_0/s4q4_0:s4nvfp4:s4mxfp4:s4nvfp4:s4nvfp4:s4fp8 | 33.5% | 16 | 97.19 | 96.24 | 0.84 | 9 | 0.00300 |

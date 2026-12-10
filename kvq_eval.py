@@ -125,6 +125,52 @@ FORMATS = {
 BITS = {"none": 16, "fp8": 8, "q8_0": 8.5, "q4_0": 4.5, "nvfp4": 4.5, "nvfp4g": 4.5, "mxfp4": 4.25}
 
 
+# Variants: "h<fmt>" rotates every 256-wide head vector with a Hadamard matrix before quantizing and back after;
+# "s4<fmt>" leaves the first 4 tokens unquantized (K is [B,H,T,D], V is [B,T,H*D]); "s4h<fmt>" does both.
+# Teacher-forced eval only: the sink variants assume the whole sequence is one forward pass.
+def _hadamard(n):
+    H = torch.ones(1, 1)
+    while H.shape[0] < n:
+        H = torch.cat([torch.cat([H, H], 1), torch.cat([H, -H], 1)], 0)
+    return H / n ** 0.5
+
+
+_HAD = {}
+
+
+def _rot(x, back=False):
+    n = 256
+    if x.shape[-1] % n:
+        return x
+    key = (x.device, back)
+    if key not in _HAD:
+        h = _hadamard(n).to(x.device)
+        _HAD[key] = h.T if back else h
+    y = x.float().reshape(*x.shape[:-1], -1, n) @ _HAD[key]
+    return y.reshape(x.shape)
+
+
+def _variant(base, had, sink):
+    def f(x):
+        y = base(_rot(x).to(x.dtype)) if had else base(x)
+        if had:
+            y = _rot(y, back=True).to(x.dtype)
+        if sink:
+            d = 2 if x.dim() == 4 else 1
+            y = y.clone()
+            idx = [slice(None)] * x.dim()
+            idx[d] = slice(0, sink)
+            y[tuple(idx)] = x[tuple(idx)]
+        return y
+    return f
+
+
+for _b in ("fp8", "q8_0", "q4_0", "nvfp4", "mxfp4"):
+    for _pre, _h, _s in (("h", True, 0), ("s4", False, 4), ("s4h", True, 4)):
+        FORMATS[_pre + _b] = _variant(FORMATS[_b], _h, _s)
+        BITS[_pre + _b] = BITS[_b]
+
+
 # --------------------------------------------------------------------------- hooks
 class KVQuant:
     """Fake-quantizes K (after RoPE) and V of every full-attention layer."""
@@ -284,7 +330,10 @@ def selftest():
         idem = bool(torch.allclose(again, y, atol=1e-5, rtol=1e-4))
         errs[name] = err
         print(f"{name:8s} {err:9.4f} {str(idem):>11s} {BITS[name]:5.2f}")
-        if name not in ("none",) and not idem and name not in ("nvfp4g",):
+        # exempt: jit* add random noise; s4h* on this 2-D test input keep the first 4 *columns* (the sink axis is
+        # tokens only for 3-D/4-D K/V), which the Hadamard then mixes, so a second pass differs
+        if not idem and name not in ("none", "nvfp4g") and not name.startswith(("s4h", "jit")):
+            print("not idempotent:", name)
             ok = False
     zero = torch.zeros(4, 32)
     for name, fn in FORMATS.items():
@@ -389,6 +438,18 @@ def main():
               f"{torch.exp(torch.tensor(s['nll_q'])).item():9.3f}")
     print("\nRule of thumb: KL under ~0.01 nats is usually invisible; compare KL last1/4 to first1/4 for drift.")
     kv.remove()
+
+
+# Control formats for noise-floor checks: multiply every value by (1 + eps * N(0,1)). Not real storage formats.
+def _jitter(eps):
+    def f(x):
+        return x * (1 + eps * torch.randn_like(x, dtype=torch.float32)).to(x.dtype)
+    return f
+
+
+for _n, _e in (("jit4", 1e-4), ("jit3", 1e-3), ("jit2", 1e-2)):
+    FORMATS[_n] = _jitter(_e)
+    BITS[_n] = 16
 
 
 if __name__ == "__main__":

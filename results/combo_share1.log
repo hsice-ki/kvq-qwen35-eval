@@ -1,0 +1,42 @@
+Loading weights:   0%|          | 0/320 [00:00<?, ?it/s]Loading weights: 100%|██████████| 320/320 [00:00<00:00, 4908.36it/s]
+[transformers] Token indices sequence length is longer than the specified maximum sequence length for this model (315943 > 262144). Running this sequence through the model will result in indexing errors
+~/Desktop/kvq/venv/lib/python3.14/site-packages/triton/knobs.py:504: UserWarning: TRITON_DEFAULT_FP_FUSION is unset: defaulting to FP fusion ENABLED for backward compatibility in Triton 3.9. The default will change to DISABLED in Triton 3.10; set TRITON_DEFAULT_FP_FUSION=1 to keep fusion enabled or =0 to adopt the new default early and silence this warning.
+  warn_once(FP_FUSION_DEFAULT_WARNING)
+src-lora layers: 0
+plan 0-1-1-3-4-5: K-shared [2], V-shared [2], linear adapters, dim 512, params 0.66M, fmt none/none,none/fp8,none/q8_0,none/q4_0,none/nvfp4,none/mxfp4,fp8/none,fp8/fp8,fp8/q8_0,fp8/q4_0,fp8/nvfp4,fp8/mxfp4,q8_0/none,q8_0/fp8,q8_0/q8_0,q8_0/q4_0,q8_0/nvfp4,q8_0/mxfp4,q4_0/none,q4_0/fp8,q4_0/q8_0,q4_0/q4_0,q4_0/nvfp4,q4_0/mxfp4,nvfp4/none,nvfp4/fp8,nvfp4/q8_0,nvfp4/q4_0,nvfp4/nvfp4,nvfp4/mxfp4,mxfp4/none,mxfp4/fp8,mxfp4/q8_0,mxfp4/q4_0,mxfp4/nvfp4,mxfp4/mxfp4
+EVAL-ONLY plan 0-1-1-3-4-5 fmt none/none size 83.3% KL 0.0157 top1 93.40% PPL 27.06
+EVAL-ONLY plan 0-1-1-3-4-5 fmt none/fp8 size 62.5% KL 0.0160 top1 93.38% PPL 27.07
+EVAL-ONLY plan 0-1-1-3-4-5 fmt none/q8_0 size 63.8% KL 0.0158 top1 93.42% PPL 27.07
+EVAL-ONLY plan 0-1-1-3-4-5 fmt none/q4_0 size 53.4% KL 0.0248 top1 91.45% PPL 27.39
+EVAL-ONLY plan 0-1-1-3-4-5 fmt none/nvfp4 size 53.4% KL 0.0204 top1 92.33% PPL 27.23
+EVAL-ONLY plan 0-1-1-3-4-5 fmt none/mxfp4 size 52.7% KL 0.0235 top1 91.64% PPL 27.20
+EVAL-ONLY plan 0-1-1-3-4-5 fmt fp8/none size 62.5% KL 0.0161 top1 93.27% PPL 27.08
+EVAL-ONLY plan 0-1-1-3-4-5 fmt fp8/fp8 size 41.7% KL 0.0163 top1 93.10% PPL 27.08
+EVAL-ONLY plan 0-1-1-3-4-5 fmt fp8/q8_0 size 43.0% KL 0.0161 top1 93.22% PPL 27.07
+EVAL-ONLY plan 0-1-1-3-4-5 fmt fp8/q4_0 size 32.6% KL 0.0250 top1 91.25% PPL 27.40
+EVAL-ONLY plan 0-1-1-3-4-5 fmt fp8/nvfp4 size 32.6% KL 0.0205 top1 92.11% PPL 27.23
+EVAL-ONLY plan 0-1-1-3-4-5 fmt fp8/mxfp4 size 31.9% KL 0.0240 top1 91.50% PPL 27.22
+EVAL-ONLY plan 0-1-1-3-4-5 fmt q8_0/none size 63.8% KL 0.0158 top1 93.30% PPL 27.07
+EVAL-ONLY plan 0-1-1-3-4-5 fmt q8_0/fp8 size 43.0% KL 0.0160 top1 93.36% PPL 27.07
+EVAL-ONLY plan 0-1-1-3-4-5 fmt q8_0/q8_0 size 44.3% KL 0.0159 top1 93.46% PPL 27.07
+EVAL-ONLY plan 0-1-1-3-4-5 fmt q8_0/q4_0 size 33.9% KL 0.0249 top1 91.45% PPL 27.40
+EVAL-ONLY plan 0-1-1-3-4-5 fmt q8_0/nvfp4 size 33.9% KL 0.0203 top1 92.25% PPL 27.25
+EVAL-ONLY plan 0-1-1-3-4-5 fmt q8_0/mxfp4 size 33.2% KL 0.0236 top1 91.69% PPL 27.22
+EVAL-ONLY plan 0-1-1-3-4-5 fmt q4_0/none size 53.4% KL 0.0190 top1 92.57% PPL 27.23
+EVAL-ONLY plan 0-1-1-3-4-5 fmt q4_0/fp8 size 32.6% KL 0.0191 top1 92.44% PPL 27.24
+EVAL-ONLY plan 0-1-1-3-4-5 fmt q4_0/q8_0 size 33.9% KL 0.0191 top1 92.51% PPL 27.23
+EVAL-ONLY plan 0-1-1-3-4-5 fmt q4_0/q4_0 size 23.4% KL 0.0282 top1 90.50% PPL 27.54
+EVAL-ONLY plan 0-1-1-3-4-5 fmt q4_0/nvfp4 size 23.4% KL 0.0234 top1 91.57% PPL 27.38
+EVAL-ONLY plan 0-1-1-3-4-5 fmt q4_0/mxfp4 size 22.8% KL 0.0269 top1 90.97% PPL 27.35
+EVAL-ONLY plan 0-1-1-3-4-5 fmt nvfp4/none size 53.4% KL 0.0179 top1 92.88% PPL 27.14
+EVAL-ONLY plan 0-1-1-3-4-5 fmt nvfp4/fp8 size 32.6% KL 0.0182 top1 92.84% PPL 27.14
+EVAL-ONLY plan 0-1-1-3-4-5 fmt nvfp4/q8_0 size 33.9% KL 0.0180 top1 92.91% PPL 27.13
+EVAL-ONLY plan 0-1-1-3-4-5 fmt nvfp4/q4_0 size 23.4% KL 0.0268 top1 91.09% PPL 27.44
+EVAL-ONLY plan 0-1-1-3-4-5 fmt nvfp4/nvfp4 size 23.4% KL 0.0225 top1 91.78% PPL 27.30
+EVAL-ONLY plan 0-1-1-3-4-5 fmt nvfp4/mxfp4 size 22.8% KL 0.0256 top1 91.44% PPL 27.27
+EVAL-ONLY plan 0-1-1-3-4-5 fmt mxfp4/none size 52.7% KL 0.0219 top1 92.15% PPL 27.20
+EVAL-ONLY plan 0-1-1-3-4-5 fmt mxfp4/fp8 size 31.9% KL 0.0222 top1 92.09% PPL 27.19
+EVAL-ONLY plan 0-1-1-3-4-5 fmt mxfp4/q8_0 size 33.2% KL 0.0220 top1 92.24% PPL 27.20
+EVAL-ONLY plan 0-1-1-3-4-5 fmt mxfp4/q4_0 size 22.8% KL 0.0307 top1 90.37% PPL 27.48
+EVAL-ONLY plan 0-1-1-3-4-5 fmt mxfp4/nvfp4 size 22.8% KL 0.0262 top1 91.21% PPL 27.33
+EVAL-ONLY plan 0-1-1-3-4-5 fmt mxfp4/mxfp4 size 22.1% KL 0.0291 top1 90.83% PPL 27.33

@@ -1,0 +1,55 @@
+
+[transformers] Token indices sequence length is longer than the specified maximum sequence length for this model (315943 > 262144). Running this sequence through the model will result in indexing errors
+~/Desktop/kvq/venv/lib/python3.14/site-packages/triton/knobs.py:504: UserWarning: TRITON_DEFAULT_FP_FUSION is unset: defaulting to FP fusion ENABLED for backward compatibility in Triton 3.9. The default will change to DISABLED in Triton 3.10; set TRITON_DEFAULT_FP_FUSION=1 to keep fusion enabled or =0 to adopt the new default early and silence this warning.
+  warn_once(FP_FUSION_DEFAULT_WARNING)
+attention layers with a KV cache: 8 (model layers [3, 7, 11, 15, 19, 23, 27, 31])  device=cuda dtype=bfloat16
+window 1/4 done (86s)
+window 2/4 done (148s)
+window 3/4 done (210s)
+window 4/4 done (272s)
+
+config                  KV size        KL  KL first1/4  KL last1/4     top1  PPL norm PPL shared
+none+nvfp4/fp8            39.1%   0.00331      0.00363     0.00335   96.89%    14.403     14.417
+none+none:none:fp8:fp8:fp8:nvfp4:nvfp4:nvfp4/nvfp4:fp8:nvfp4:q4_0:nvfp4:nvfp4:nvfp4:fp8    43.9%   0.00218      0.00250     0.00210   97.46%    14.403     14.424
+none+none:none:s4fp8:s4fp8:s4fp8:s4nvfp4:s4nvfp4:s4nvfp4/s4nvfp4:s4fp8:s4nvfp4:s4q4_0:s4nvfp4:s4nvfp4:s4nvfp4:s4fp8    43.9%   0.00209      0.00234     0.00206   97.48%    14.403     14.422
+none+fp8:fp8:fp8:nvfp4:fp8:nvfp4:nvfp4:nvfp4/nvfp4:fp8:nvfp4:q4_0:nvfp4:nvfp4:nvfp4:fp8    36.3%   0.00252      0.00279     0.00250   97.26%    14.403     14.423
+none+s4fp8:s4fp8:s4fp8:s4nvfp4:s4fp8:s4nvfp4:s4nvfp4:s4nvfp4/s4nvfp4:s4fp8:s4nvfp4:s4q4_0:s4nvfp4:s4nvfp4:s4nvfp4:s4fp8    36.3%   0.00238      0.00263     0.00237   97.36%    14.403     14.419
+none+none:none:s4fp8:s4nvfp4:s4nvfp4:s4nvfp4:s4nvfp4:s4nvfp4/s4nvfp4:s4q4_0:s4nvfp4:s4nvfp4:s4nvfp4:s4nvfp4:s4nvfp4:s4fp8    39.8%   0.00276      0.00309     0.00278   97.13%    14.403     14.429
+
+Can a linear map recover it? held-out R^2 (source -> target), 'as-is' = copy the source unchanged
+src->tgt    K lin  K as-is   V lin  V as-is
+  0->1      0.324   -1.922   0.266   -1.564
+  0->2      0.085   -1.471   0.057   -1.810
+  0->3     -0.017   -1.392   0.062   -1.309
+  0->4      0.026   -1.278   0.275   -0.841
+  0->5      0.162   -1.501   0.304   -0.887
+  0->6      0.300   -1.644   0.316   -1.068
+  0->7      0.269   -1.854   0.174   -7.007
+  1->2      0.478   -1.648   0.370   -1.892
+  1->3      0.296   -1.549   0.278   -1.372
+  1->4      0.320   -1.566   0.444   -0.875
+  1->5      0.408   -1.738   0.320   -0.933
+  1->6      0.469   -1.808   0.245   -1.091
+  1->7      0.410   -2.206   0.172   -7.091
+  2->3      0.556   -1.651   0.482   -1.098
+  2->4      0.519   -1.631   0.486   -0.713
+  2->5      0.512   -1.827   0.254   -0.761
+  2->6      0.497   -1.947   0.125   -1.013
+  2->7      0.414   -2.220   0.080   -7.028
+  3->4      0.706   -1.546   0.531   -0.868
+  3->5      0.563   -1.815   0.151   -0.914
+  3->6      0.512   -1.945   0.015   -1.094
+  3->7      0.419   -2.318   0.076   -7.070
+  4->5      0.726   -1.964   0.548   -1.292
+  4->6      0.672   -2.066   0.452   -1.278
+  4->7      0.563   -2.419   0.324   -7.296
+  5->6      0.827   -1.826   0.749   -1.406
+  5->7      0.681   -2.112   0.418   -7.400
+  6->7      0.779   -2.013   0.568   -8.686
+
+* Lowest damage: none+none:none:s4fp8:s4fp8:s4fp8:s4nvfp4:s4nvfp4:s4nvfp4/s4nvfp4:s4fp8:s4nvfp4:s4q4_0:s4nvfp4:s4nvfp4:s4nvfp4:s4fp8 (KL 0.00209, cache 43.9% of normal).
+* Highest damage: none+nvfp4/fp8 (KL 0.00331).
+* Plans under 0.01 KL with no training: none+nvfp4/fp8 (39% cache), none+none:none:fp8:fp8:fp8:nvfp4:nvfp4:nvfp4/nvfp4:fp8:nvfp4:q4_0:nvfp4:nvfp4:nvfp4:fp8 (44% cache), none+none:none:s4fp8:s4fp8:s4fp8:s4nvfp4:s4nvfp4:s4nvfp4/s4nvfp4:s4fp8:s4nvfp4:s4q4_0:s4nvfp4:s4nvfp4:s4nvfp4:s4fp8 (44% cache), none+fp8:fp8:fp8:nvfp4:fp8:nvfp4:nvfp4:nvfp4/nvfp4:fp8:nvfp4:q4_0:nvfp4:nvfp4:nvfp4:fp8 (36% cache), none+s4fp8:s4fp8:s4fp8:s4nvfp4:s4fp8:s4nvfp4:s4nvfp4:s4nvfp4/s4nvfp4:s4fp8:s4nvfp4:s4q4_0:s4nvfp4:s4nvfp4:s4nvfp4:s4fp8 (36% cache), none+none:none:s4fp8:s4nvfp4:s4nvfp4:s4nvfp4:s4nvfp4:s4nvfp4/s4nvfp4:s4q4_0:s4nvfp4:s4nvfp4:s4nvfp4:s4nvfp4:s4nvfp4:s4fp8 (40% cache)
+* Adjacent layers, held-out R^2 of a fitted linear map (K / V): 0->1: 0.32 / 0.27; 1->2: 0.48 / 0.37; 2->3: 0.56 / 0.48; 3->4: 0.71 / 0.53; 4->5: 0.73 / 0.55; 5->6: 0.83 / 0.75; 6->7: 0.78 / 0.57.
+
+report written to ext_4B/long_16384.md
