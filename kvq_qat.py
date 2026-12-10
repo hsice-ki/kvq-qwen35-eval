@@ -112,17 +112,20 @@ class Window:
         self.table[self.impl] = self.orig
 
 
-def fq_lm_lsq(x, bits, block):
+def fq_lm_lsq(x, bits, block, cb=None):
     """kvq_eval.fq_lm with the block scale kept in the graph (LSQ-style): only the codeword rounding and the
-    FP8 rounding of the scale are straight-through, so a learned pre-scale gets a gradient via the block max."""
+    FP8 rounding of the scale are straight-through, so a learned pre-scale gets a gradient via the block max.
+    cb: optional learnable sorted codebook (replaces the Lloyd-Max one; gets a gradient through the lookup)."""
     import kvq_eval
     _, c, mids = kvq_eval._tq_consts(256, bits, x.device)
+    if cb is not None:
+        c, mids = cb, ((cb[1:] + cb[:-1]) / 2).detach()
     xb = x.float().reshape(-1, block)
-    s = xb.abs().amax(-1, keepdim=True) / c[-1]
+    s = xb.abs().amax(-1, keepdim=True) / c[-1].detach()
     s = s + (s.clamp(max=448.0).to(torch.float8_e4m3fn).float() - s).detach()
     safe = torch.where(s > 0, s, torch.ones_like(s))
     u = xb / safe
-    out = (u + (c[torch.bucketize(u.detach(), mids)] - u).detach()) * safe
+    out = (u - u.detach() + c[torch.bucketize(u.detach(), mids)]) * safe
     return torch.where(s > 0, out, torch.zeros_like(out)).reshape(x.shape).to(x.dtype)
 
 
@@ -156,10 +159,29 @@ class Smooth(torch.nn.Module):
     def sv(self, o):
         return self.pv[o].exp()
 
-    def wrap(self, kv, f):
+    def learn_codebooks(self):
+        """One learnable Lloyd-Max-initialized codebook per (attention layer, K or V, bits)."""
+        import kvq_eval
+        dev = self.pk.device
+        self.cb = torch.nn.ParameterDict({f"{o}{kind}{b}": torch.nn.Parameter(kvq_eval._lloyd_max_gauss(b).to(dev))
+                                          for o in range(len(self.layers)) for kind in "kv" for b in (2, 3, 4)})
+
+    @torch.no_grad()
+    def sort_codebooks(self):
+        for p in getattr(self, "cb", {}).values():
+            p.copy_(p.sort().values)
+
+    def wrap(self, kv, f, bits=None):
+        """f(x) or, for lm formats (bits given), f(x, codebook-or-None)."""
         def g(x):
-            s = self.sk(kv.cur) if x.dim() == 4 else self.sv(kv.cur)
-            return (f(x * s.to(x.dtype)) / s).to(x.dtype)
+            kind = "k" if x.dim() == 4 else "v"
+            s = self.sk(kv.cur) if kind == "k" else self.sv(kv.cur)
+            if bits is None:
+                y = f(x * s.to(x.dtype))
+            else:
+                cb = self.cb[f"{kv.cur}{kind}{bits}"] if hasattr(self, "cb") else None
+                y = f(x * s.to(x.dtype), cb)
+            return (y / s).to(x.dtype)
         return g
 
     @torch.no_grad()
@@ -193,6 +215,9 @@ def load_lora(model, path):
     for k, m in loras.items():
         m.A.data.copy_(ck["lora"][k]["A"])
         m.B.data.copy_(ck["lora"][k]["B"])
+    if ck.get("smooth") and "cb" in ck["smooth"]:
+        # shortcut: kvs_mc/kvs_passkey quantize with kvq_eval.FORMATS, which has no per-layer codebooks; add them there to evaluate these
+        raise SystemExit(f"{path} has learned codebooks, which kvs_mc.py / kvs_passkey.py cannot apply yet")
     if ck.get("smooth"):
         sm = Smooth(layers, model.config.get_text_config())
         sm.pk.data.copy_(ck["smooth"]["pk"])
@@ -312,6 +337,8 @@ def main():
     ap.add_argument("--targets", default="k,v", help="LoRA on these projections of the full-attention layers: q,k,v,o")
     ap.add_argument("--rank", type=int, default=16)
     ap.add_argument("--mlp", action="store_true", help="also LoRA gate/up/down_proj of every layer's MLP")
+    ap.add_argument("--codebook", action="store_true",
+                    help="learn one codebook per attention layer, K/V and bit-width for lm formats (stored with the format)")
     ap.add_argument("--smooth", action="store_true",
                     help="learn per-channel K/V scales that fold into k_norm/q_norm and v_proj/o_proj (no model drift)")
     ap.add_argument("--recent", type=int, default=0, help="keep the last N tokens' K/V in bf16 (KIVI-style window)")
@@ -359,11 +386,16 @@ def main():
 
     fmts = {}
     kv = E.KVShare(model, fmts)
-    smooth = Smooth(kv.layers, model.config.get_text_config()) if a.smooth else None
+    smooth = Smooth(kv.layers, model.config.get_text_config()) if a.smooth or a.codebook else None
+    if a.codebook:
+        smooth.learn_codebooks()
     for k, f in kvq_eval.FORMATS.items():
         m = re.fullmatch(r"lm(\d)(?:_(\d+))?", k)
-        base = (lambda b, blk: lambda x: fq_lm_lsq(x, b, blk))(int(m[1]), int(m[2] or 32)) if m and smooth else ste(f)
-        fmts[k] = smooth.wrap(kv, base) if smooth and k != "none" else base  # the reference stays exact
+        if m and smooth:
+            b, blk = int(m[1]), int(m[2] or 32)
+            fmts[k] = smooth.wrap(kv, (lambda b, blk: lambda x, cb: fq_lm_lsq(x, b, blk, cb))(b, blk), b)
+        else:
+            fmts[k] = smooth.wrap(kv, ste(f)) if smooth and k != "none" else ste(f)  # the reference stays exact
     win = Window(model, kv, fmts, a.recent, a.sink) if a.recent or a.sink else None
     cfg, none_cfg = E.parse_config("none+" + a.fmt, kv.n), E.parse_config("none", kv.n)
     bits = tuple([kvq_eval.BITS[f] for f in x] if isinstance(x, list) else kvq_eval.BITS[x]
@@ -376,8 +408,10 @@ def main():
     targets = [t.strip() for t in a.targets.split(",") if t.strip()]
     loras = add_lora(kv.layers, targets, a.rank, all_mlps(model) if a.mlp else ())
     params = [p for m in loras.values() for p in (m.A, m.B)]
-    if smooth:
+    if a.smooth:
         params += [smooth.pk, smooth.pv]
+    if a.codebook:
+        params += list(smooth.cb.values())
     print(f"fmt {a.fmt} KV size {100 * size:.1f}% | LoRA {targets} rank {a.rank} on {kv.n} attention layers"
           f"{' + every MLP' if a.mlp else ''}, "
           f"{sum(p.numel() for p in params) / 1e6:.2f}M params", flush=True)
@@ -416,6 +450,8 @@ def main():
         torch.nn.utils.clip_grad_norm_(params, 1.0)
         opt.step()
         opt.zero_grad(set_to_none=True)
+        if smooth:
+            smooth.sort_codebooks()
         sched.step()
         hist.append(run)
         if step % 20 == 0 or step == a.steps - 1:
@@ -425,6 +461,11 @@ def main():
     sm_state = None
     if smooth:
         sm_state = {"pk": smooth.pk.detach().cpu().clone(), "pv": smooth.pv.detach().cpu().clone()}
+        if a.codebook:
+            sm_state["cb"] = {k: v.detach().cpu().clone() for k, v in smooth.cb.items()}
+            import kvq_eval as _q
+            moved = max(float((v.detach().cpu() - _q._lloyd_max_gauss(int(k[-1]))).abs().max()) for k, v in smooth.cb.items())
+            print(f"learned codebooks: largest move from Lloyd-Max {moved:.3f}")
         sk = torch.stack([smooth.sk(o) for o in range(kv.n)]).detach()
         sv = torch.stack([smooth.sv(o) for o in range(kv.n)]).detach()
         print(f"learned scales: K {float(sk.min()):.3f}..{float(sk.max()):.3f}, V {float(sv.min()):.3f}..{float(sv.max()):.3f}")

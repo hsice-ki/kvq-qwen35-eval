@@ -110,6 +110,31 @@ That gives about 4.6k parameters on 0.8B, trained with KL to the original model 
 | 2B | lm3_16/lm4 | r64 s4 | 24.8% | 97.20 -> **97.68** | 0.00260 -> 0.00207 | 97.06 -> **97.31** | 0.00449 -> 0.00397 | KL 0.00000, top-1 100% |
 | 2B | lm3/lm4 | r128 s4 | 24.7% | 96.94 -> **97.48** | 0.00312 -> 0.00224 | 96.91 -> **97.14** | 0.00540 -> 0.00423 | |
 
+### Per-layer allocation (0.8B)
+
+Starting from lm3/lm4 r64 s4 (24.1%; moby 96.44, wikitext 95.32, wikitext KL 0.00994), each run upgrades one layer, with no training:
+
+| layer | K lm3 -> lm4 (+0.5% size): wikitext KL | V lm4 -> lm4_16 (+0.1%): wikitext KL |
+|---|---|---|
+| 0 | 0.00940 | 0.00980 |
+| 1 | 0.00938 | 0.01007 |
+| 2 | 0.00892 | 0.00995 |
+| 3 | 0.00814 | 0.00985 |
+| 4 | **0.00752** | 0.00984 |
+| 5 | 0.00894 | 0.00984 |
+
+K is the bottleneck at 3 bits, mostly in attention layers 3 and 4. Extra V precision does nothing, so V can drop to `lm4_64` (4.125 bits) and the saved bits go to K:
+
+| allocation (K per layer / V) | window | size at 8192 | no training: moby / wikitext | + learned scales: moby / wikitext | wikitext KL after |
+|---|---|---|---|---|---|
+| lm3:lm3:lm3:lm4:lm4:lm3 / lm4 | r64 s4 | 25.1% | 97.00 / 96.48 | | |
+| lm3:lm3:lm3:lm4:lm4:lm3 / lm4_64 | r64 s4 | 24.7% | 97.09 / 96.31 | **97.29** / 96.67 | 0.00439 |
+| lm3:lm3:lm3_16:lm4:lm4:lm3_16 / lm4_64 | r64 s4 | 24.98% | 97.14 / 96.60 | **97.37** / 96.98 | 0.00424 |
+| lm3_16 / lm4_64 | r64 s4 | 24.5% | 96.93 / 95.91 | | |
+| lm3 / lm4_64 | r64 s4 | 23.7% | 96.28 / 95.38 | | |
+
+- With the allocation plus learned scales, 0.8B wikitext reaches 96.98%. That is 0.02 short of the target, well inside the ±0.2 noise band (#85).
+
 - This is the training method that works. KL falls 20 to 30% and the model does not drift. LoRA QAT on the same formats does not help, because its drift cancels the gain.
 - 2B meets the top-1 target on both texts at under 25%. 0.8B meets it on moby. Wikitext is 0.4 points short.
 - Learned scales range from 0.5 to 2.1.
