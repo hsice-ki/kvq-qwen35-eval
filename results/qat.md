@@ -134,6 +134,8 @@ K is the bottleneck at 3 bits, mostly in attention layers 3 and 4. Extra V preci
 | lm3 / lm4_64 | r64 s4 | 23.7% | 96.28 / 95.38 | | |
 
 - With the allocation plus learned scales, 0.8B wikitext reaches 96.98%. That is 0.02 short of the target, well inside the ±0.2 noise band (#85).
+- 600 steps of learned scales on the 24.98% allocation (`runs/s5d.pt`) give **moby 97.38, wikitext 97.02** (wikitext KL 0.00385). Both are at target, but the wikitext margin is inside the noise band.
+- Things that did not help: a shorter window (r32) with a third lm4 K layer (best wikitext 96.47 with no training), and learned per-layer codebooks (`--codebook`: wikitext 96.82, KL 0.00456, against 96.67 / 0.00439 with scales only).
 
 - This is the training method that works. KL falls 20 to 30% and the model does not drift. LoRA QAT on the same formats does not help, because its drift cancels the gain.
 - 2B meets the top-1 target on both texts at under 25%. 0.8B meets it on moby. Wikitext is 0.4 points short.
@@ -142,6 +144,15 @@ K is the bottleneck at 3 bits, mostly in attention layers 3 and 4. Extra V preci
 ### Measurement noise
 
 Runs are deterministic: the same config gives identical numbers twice. But float-ulp changes to the quantizer (the `--smooth` path with s = 1 against plain `fq_lm`) move top-1 by up to 0.23 points while KL barely changes (#85). Read top-1 differences under about 0.25 points as noise. The "before" columns above come from the smooth path, so they differ slightly from the post-training tables.
+
+## Final configurations
+
+| model | K/V format (per layer) | window | KV size at 8192 (32768) | moby top-1 | wikitext top-1 | ARC acc / norm vs bf16 | HellaSwag acc / norm vs bf16 | passkey / hard passkey |
+|---|---|---|---|---|---|---|---|---|
+| 2B | lm3_16 / lm4, learned scales (`s2a`) | r64 s4 | 24.8% (24.4%) | 97.68 | 97.31 | 99.2% / 100.3% | 100.0% / 99.6% | 300/300 / 295/300 (bf16 295/300) |
+| 0.8B | lm3:lm3:lm3_16:lm4:lm4:lm3_16 / lm4_64, learned scales (`s5d`) | r64 s4 | 24.98% (24.5%) | 97.38 | 97.02 | 101.6% / 98.7% | 100.5% / 98.0% | 300/300 / 300/300 (bf16 300/300) |
+
+Multiple choice ran with sinks only (no recent window), so its cache is smaller than the size column. Passkey ran with the full r64 s4 window. Both use the folded checkpoint, and `none` with the same checkpoint is the bf16 baseline. The scales fold exactly, so that is the original model up to bf16 rounding of the folded weights.
 
 ## Task accuracy (0.8B, lm3/lm4)
 
