@@ -1,6 +1,6 @@
 # TurboQuant-style KV cache compression as quantization-aware training (QAT)
 
-Status: **plan only, no work started.** Tracks issue #70 (QAT for the KV cache) and the TurboQuant issues linked from it.
+Status: this was the starting plan. The work is done and merged (#86). Results, including what did not work, are in `results/qat.md`. It tracks issue #70 and the TurboQuant issues #74 to #78.
 
 ## Question
 
