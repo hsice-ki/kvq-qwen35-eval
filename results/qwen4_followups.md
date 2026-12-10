@@ -99,3 +99,40 @@ This unfused unpack is 5 to 26 times slower than bf16 attention, so it says noth
 - Passkey and multiple-choice results stay clean with 4 to 5 times the samples; the decoy test shows the test can discriminate and the allocations are not distinguishable from unquantized on it.
 - The 0.053 floor was an artifact.
 - Still open: a fused packed-cache attention kernel (the only way to show speed), more than 1 window per long length, a paired per-question accuracy test, and the llama.cpp real-KV measurement.
+
+## 7. Fused packed-cache attention kernel (#57, second part)
+
+`kvattn.py` is a Triton decode-attention kernel that reads the packed bytes and scales of `kvpack.py` directly, dequantizes in registers (nibbles are split once per byte, bf16 tensor-core dots, fp32 accumulation, online softmax per split of the cache) and combines the splits in torch. It covers fp8, q4_0, nvfp4 and mxfp4. Same shape as section 6: 2 KV heads x 256, 16 query heads, 32768 cached tokens, one layer, **RTX 3050** (the 3060 was busy with the accuracy run). Best of a sweep over split length, tile size and warps; log in `results/qwen4/followups/r57/kvattn_3050.log`.
+
+| cache | bytes (K+V) | % of bf16 | fused kernel | unpack then SDPA | max error vs unpack then SDPA |
+|---|---|---|---|---|---|
+| bf16 SDPA | 64.0 MiB | 100% | 0.368 ms | | |
+| fp8 | 32.0 MiB | 50.0% | 0.420 ms | 9.07 ms | 1.6e-3 relative |
+| q4_0 | 18.0 MiB | 28.1% | 0.305 ms | 12.56 ms | 2.4e-3 |
+| nvfp4 | 18.0 MiB | 28.1% | 0.384 ms | 17.81 ms | 1.4e-3 |
+| mxfp4 | 17.0 MiB | 26.6% | 0.373 ms | 17.90 ms | 1.5e-3 |
+
+The errors are bf16-level (the kernel casts the dequantized tiles to bf16 for the dot, as bf16 attention does). The fused kernel is 20 to 50 times faster than the unfused path, but only q4_0 beats bf16 attention (about 1.2 times faster); fp8, nvfp4 and mxfp4 are level with it or slightly slower. A 4-bit cache reads about a quarter of the bytes, so a bandwidth-bound kernel should reach about 0.1 ms; this one is limited by the per-element decode work, so the saved bytes do not turn into saved time except for q4_0, whose decode is the cheapest. One layer, one GPU, one sequence length, decode of a single token; not run on the 3060, not inside a full model step, and not compared with llama.cpp's own q4_0 kernel.
+
+## 8. f16-vs-f16 KLD with the 3050 under load (#60)
+
+Q4_K_XL GGUF, 2 x 4096 Moby tokens, flags of the original run (`-ot exps=CPU`), llama.cpp on the 3050 while the 3060 ran the streamed accuracy job (section 9). Base pass then f16-cache pass: mean KLD 0.000000, maximum 0.000055, median 0.000000, same top-p 100.000% (`results/qwen4/followups/q4k_load/`). No reboot or driver error. The 0.053 is still not reproduced, with or without load on the other GPU, so it stays an unexplained one-off.
+
+## 9. Paired per-question accuracy test (#59)
+
+Same setup as section 4 (1000 questions per set, bf16, live routing, batch 32), rerun with per-question predictions saved (`kvs_mc.py --preds`). cfg1 is the 30.1% allocation, cfg2 the 27.7% allocation, each compared with the unquantized run on the same questions. "Lost" = right unquantized, wrong quantized; "gained" = the reverse. p is the exact two-sided McNemar test (`results/qwen4/followups/mcnemar.py`, output in `r59/mcnemar.txt`). Eight comparisons, no multiple-comparison correction.
+
+| set | metric | config | changed | lost | gained | net | p |
+|---|---|---|---|---|---|---|---|
+| ARC-Easy | acc_norm | 30.1% | 37 | 11 | 17 | +0.6 | 0.345 |
+| ARC-Easy | acc_norm | 27.7% | 41 | 14 | 19 | +0.5 | 0.487 |
+| ARC-Easy | acc | 30.1% | 39 | 15 | 12 | -0.3 | 0.701 |
+| ARC-Easy | acc | 27.7% | 39 | 16 | 13 | -0.3 | 0.711 |
+| HellaSwag | acc_norm | 30.1% | 36 | 8 | 23 | +1.5 | 0.011 |
+| HellaSwag | acc_norm | 27.7% | 42 | 13 | 21 | +0.8 | 0.229 |
+| HellaSwag | acc | 30.1% | 29 | 12 | 10 | -0.2 | 0.832 |
+| HellaSwag | acc | 27.7% | 27 | 15 | 7 | -0.8 | 0.134 |
+
+No significant loss in either direction except one cell: HellaSwag acc_norm for the 30.1% allocation is significantly better than unquantized (+1.5 points, p = 0.011, uncorrected, so it is plausibly chance among eight tests). Flips are roughly balanced; the quantized configs lose and gain about as many questions as they change. The plain `acc` metric is slightly negative in all four of its cells that matter (-0.2 to -0.8 points, none significant). The largest possible real loss the data cannot exclude is about one point.
+
+The unquantized baseline itself moved between runs: ARC-Easy 82.6 / 80.4 now against 82.1 / 80.1 in section 4, HellaSwag 56.6 / 73.7 against 56.2 / 74.1. Live routing is not bit-reproducible across runs, so run-to-run noise (0.3 to 0.5 points) is as large as most of the differences in the tables above.

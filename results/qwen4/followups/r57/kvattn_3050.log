@@ -1,0 +1,8 @@
+NVIDIA GeForce RTX 3050  T=32768  Hq=16 Hkv=2 D=256
+bf16 SDPA: 0.368 ms, 64.0 MiB
+~/Desktop/kvq/venv/lib/python3.14/site-packages/triton/knobs.py:504: UserWarning: TRITON_DEFAULT_FP_FUSION is unset: defaulting to FP fusion ENABLED for backward compatibility in Triton 3.9. The default will change to DISABLED in Triton 3.10; set TRITON_DEFAULT_FP_FUSION=1 to keep fusion enabled or =0 to adopt the new default early and silence this warning.
+  warn_once(FP_FUSION_DEFAULT_WARNING)
+  fp8     32.0 MiB  max abs err vs unpack+SDPA 5.15e-05 (rel 1.6e-03)  fused 0.420 ms (split 512, tile 16, warps 4)  unfused 9.074 ms
+  q4_0    18.0 MiB  max abs err vs unpack+SDPA 7.63e-05 (rel 2.4e-03)  fused 0.305 ms (split 512, tile 32, warps 4)  unfused 12.559 ms
+  nvfp4   18.0 MiB  max abs err vs unpack+SDPA 4.39e-05 (rel 1.4e-03)  fused 0.384 ms (split 512, tile 32, warps 4)  unfused 17.805 ms
+  mxfp4   17.0 MiB  max abs err vs unpack+SDPA 4.82e-05 (rel 1.5e-03)  fused 0.373 ms (split 512, tile 32, warps 4)  unfused 17.904 ms
