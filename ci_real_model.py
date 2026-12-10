@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """
-ci_real_model.py - checks on the real Qwen3.5-0.8B checkpoint that need no GPU (CI runs this on CPU, fp32).
+ci_real_model.py - checks on the real Qwen3.5-0.8B checkpoint, run locally on a GPU (fp32), not in CI.
+
+  ./test_gpu.sh                                 # syncs this tree to gpu-server and runs these plus the selftests
 
   python ci_real_model.py                       # downloads Qwen/Qwen3.5-0.8B and wikitext-2 test from the HF Hub
   python ci_real_model.py --model PATH --text FILE
@@ -34,13 +36,14 @@ def main():
     ap.add_argument("--model", default="Qwen/Qwen3.5-0.8B")
     ap.add_argument("--text", help="plain-text file (default: wikitext-2 test from the HF Hub)")
     ap.add_argument("--seq-len", type=int, default=1024)
+    ap.add_argument("--device", default="cuda")
     a = ap.parse_args()
 
     from transformers import AutoTokenizer
     torch.manual_seed(0)
-    model = E.load_model(a.model, torch.float32, "cpu")
+    model = E.load_model(a.model, torch.float32, a.device)
     text = open(a.text, encoding="utf-8", errors="ignore").read() if a.text else wikitext()
-    ids = AutoTokenizer.from_pretrained(a.model)(text, return_tensors="pt").input_ids[:, :a.seq_len]
+    ids = AutoTokenizer.from_pretrained(a.model)(text, return_tensors="pt").input_ids[:, :a.seq_len].to(a.device)
     if ids.shape[1] < a.seq_len:
         sys.exit("text too short")
     W = model.get_output_embeddings().weight.detach()
@@ -101,7 +104,7 @@ def main():
     kv.remove()
 
     # 4. window covering everything == reference (fresh model: step 3 changed the weights)
-    model = E.load_model(a.model, torch.float32, "cpu")
+    model = E.load_model(a.model, torch.float32, a.device)
     fmts = {"none": lambda x: x, "nvfp4": kvq_eval.FORMATS["nvfp4"]}
     kv = E.KVShare(model, fmts)
     win = kvq_qat.Window(model, kv, fmts, a.seq_len, 0)
