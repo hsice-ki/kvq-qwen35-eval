@@ -330,7 +330,10 @@ def selftest():
         idem = bool(torch.allclose(again, y, atol=1e-5, rtol=1e-4))
         errs[name] = err
         print(f"{name:8s} {err:9.4f} {str(idem):>11s} {BITS[name]:5.2f}")
-        if name not in ("none",) and not idem and name not in ("nvfp4g",):
+        # exempt: jit* add random noise; s4h* on this 2-D test input keep the first 4 *columns* (the sink axis is
+        # tokens only for 3-D/4-D K/V), which the Hadamard then mixes, so a second pass differs
+        if not idem and name not in ("none", "nvfp4g") and not name.startswith(("s4h", "jit")):
+            print("not idempotent:", name)
             ok = False
     zero = torch.zeros(4, 32)
     for name, fn in FORMATS.items():
