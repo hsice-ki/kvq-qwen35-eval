@@ -115,6 +115,17 @@ Q8_0 GGUF (two shards), experts and the n-gram table on CPU (`-ot exps=CPU,per_l
 | q8_0 | 0.0809 | 93.0% | 1.008 ± 0.009 | 0.0868 | 92.7% |
 | q4_0 | 0.1058 | 92.4% | 1.012 ± 0.011 | 0.1105 | 91.9% |
 
+**Correction (#71):** the Q4_K_XL columns above came from the run whose own f16 rerun gave 0.053, so its base and test passes were not identical. Rerun on the 3060 with a clean base (`-ot exps=CPU`, f16 rerun now KLD 0.000000 / 100.000%; logs in `results/qwen4/followups/q4k2/`):
+
+| cache (Q4_K_XL weights, rerun) | KLD | same top-p | PPL ratio |
+|---|---|---|---|
+| f16 (rerun) | 0.0000 | 100.0% | 1.001 |
+| bf16 | 0.0892 | 92.6% | 1.010 ± 0.009 |
+| q8_0 | 0.0892 | 92.4% | 1.015 ± 0.010 |
+| q4_0 | 0.1226 | 91.6% | 1.016 ± 0.011 |
+
+The old Q4_K_XL rows were slightly optimistic (by 0.3 to 0.7 points of top-p). Use these.
+
 This corrects `results/qwen4_35b.md`, which called 0.053 the run-to-run floor. With Q8_0 weights an identical rerun gives KLD 0.0000, so run-to-run noise is zero here. The 0.053 in the Q4_K_XL run came from the base and test runs not being identical (cause not found; the old setup was not recorded). The real floor is the bf16 row: a bf16 cache against an f16 cache is a rounding-level change, yet KLD is 0.081 with Q8_0 weights, 0.083 with Q4_K_XL. q8_0 is no worse than bf16 and q4_0 adds about 0.025. The PPL ratios are within one standard error of 1 for bf16 and q8_0, and about one standard error above 1 for q4_0.
 
 The "engram" file is the n-gram embedding table (128 x 160M values). It is already the second shard of every quant (`-00002-of-00002.gguf`) and is loaded with `--ple` if you want to swap precision. The Q8_0 engram file is byte-identical to the second Q8_0 shard apart from three header integers, so it was not downloaded; my download command had also fetched only the README and script of the engram and MTP folders. The MTP file is an optional speculative-decoding head and is already built into every quant, so it does not matter for cache measurements and was not downloaded.
