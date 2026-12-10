@@ -401,7 +401,7 @@ def selftest():
         if not idem and name not in ("none", "nvfp4g") and not name.startswith(("s4h", "jit", "tq", "lm")):
             print("not idempotent:", name)
             ok = False
-    zero = torch.zeros(4, 32)
+    zero = torch.zeros(4, 256)  # one head: every block size (16, 32, 64, 256) divides it
     for name, fn in FORMATS.items():
         if not torch.equal(fn(zero), zero):
             print("zero input not preserved:", name)
