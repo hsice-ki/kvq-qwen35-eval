@@ -1,0 +1,21 @@
+name: check
+
+# Light checks only. Selftests and real-model tests run locally on the GPU: ./test_gpu.sh
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - name: Compile every script
+        run: python -m py_compile *.py
+      - name: Shell syntax
+        run: bash -n test_gpu.sh

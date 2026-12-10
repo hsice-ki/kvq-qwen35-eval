@@ -12,8 +12,9 @@ Only the 6 full-attention layers of Qwen3.5-0.8B have a KV cache. The Gated Delt
 python kvq_eval.py --text long.txt --seq-len 32768 --windows 4
 ```
 
-- `python kvq_eval.py --selftest` checks the quantizers without a model. CI (`.github/workflows/selftest.yml`) runs it plus `kvs_eval.py --selftest` and `kvq_qat.py --selftest` on every PR and every push to main, on CPU. These are quick unit checks only.
-- `./test_gpu.sh` runs every test on gpu-server's RTX 3060: the three selftests plus `ci_real_model.py` on the real Qwen3.5-0.8B (hook exactness, format error ordering, exact fold of learned scales, window sanity). Real-model and GPU tests run locally like this, never in CI.
+- `python kvq_eval.py --selftest` checks the quantizers without a model.
+- `./test_gpu.sh` runs every test on gpu-server's RTX 3060: the selftests of `kvq_eval.py`, `kvs_eval.py` and `kvq_qat.py`, plus `ci_real_model.py` on the real Qwen3.5-0.8B (hook exactness, format error ordering, exact fold of learned scales, window sanity).
+- GitHub CI (`.github/workflows/check.yml`) only compiles the scripts and syntax-checks `test_gpu.sh`.
 - Needs `torch`, `transformers`, and ideally `flash-linear-attention` and `causal-conv1d` (otherwise the DeltaNet layers use a slow fallback).
 - The text file needs at least `seq-len x windows` tokens.
 
