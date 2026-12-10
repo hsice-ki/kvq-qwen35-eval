@@ -42,14 +42,42 @@ Setup unless noted: gpu-server RTX 3060, bf16, eval on `moby.txt` (2 windows of 
 - Keeping the last 64 to 128 tokens in bf16 halves the KL. Attention sinks alone do almost nothing.
 - Caveat: the window only saves memory at long context. For short prompts (multiple choice) the whole cache sits inside the window.
 
+## Non-rotated Lloyd-Max formats (no training, 0.8B)
+
+`lm<b>`: blocks of 32 values (`_16` = blocks of 16), an FP8 E4M3 scale per block that maps the block's largest magnitude to the top codeword, and a b-bit Gaussian Lloyd-Max codebook. `lm3` is 3.25 bits and `lm4` is 4.25 bits. On Gaussian data `lm4` has lower MSE than nvfp4 (0.0070 vs 0.0090) with 0.25 fewer bits.
+
+| K/V format | window | size at 8192 | moby top-1 | moby KL | wikitext top-1 | wikitext KL |
+|---|---|---|---|---|---|---|
+| tq3/nvfp4 | r128 s4 | 24.9% | 95.93% | 0.00565 | 95.04% | 0.01388 |
+| tq3/lm4 | r128 s4 | 24.1% | 95.87% | 0.00572 | 94.82% | 0.01406 |
+| **lm3/lm4** | r128 s4 | **24.7%** | **96.76%** | 0.00391 | 95.84% | 0.00856 |
+| lm3/nvfp4 | r128 s4 | 25.4% | 96.78% | 0.00393 | 95.86% | 0.00834 |
+| lm3_16/lm4 | r128 s4 | 25.4% | 97.11% | 0.00303 | 96.20% | 0.00619 |
+| lm4/lm4 | r128 s4 | 27.7% | 98.08% | 0.00127 | 97.70% | 0.00261 |
+| lm3/lm4 | none | 23.4% | 84.17% | 0.08475 | 83.86% | 0.11919 |
+| lm3/lm4 | s4 | 23.5% | 92.85% | 0.01474 | 91.97% | 0.02440 |
+| lm3/lm4 | r128 | 24.6% | 86.02% | 0.06904 | 86.47% | 0.09094 |
+| lm4/lm4 | none | 26.6% | 93.77% | 0.01154 | 93.69% | 0.01594 |
+
+- With the window, the non-rotated `lm3` on K beats rotated `tq3` by about 0.9 points. This matches #83: rotation hurts on Qwen3.5.
+- `lm` needs both the sink tokens and the recent window in bf16. Without them it is much worse than nvfp4. The cause is not FP8 scale saturation: the largest K/V magnitude in 1024 tokens of moby is 37. Token 0's V has a few entries 5 to 10 times larger than the rest of its block (layer 3: 37 vs a median of 4). The `lm` codebook has an even number of levels and no zero, so the small entries in such a block are pushed to about ±0.11 x the block max. That damages the attention-sink token, which every query attends to. nvfp4 has a zero level, so it survives. A codebook with a zero level may remove the need for the sink, but this is untested.
+
 ## QAT (LoRA plus straight-through fake quant, 0.8B)
 
-300 steps x 4 x 2048 tokens, rank 16, loss = KL to the original model.
+Rank 16, loss = KL to the original model, 4 x 2048 tokens per step.
 
-| K/V format | window | KV size | LoRA on | lr | top-1 before -> after | KL before -> after |
-|---|---|---|---|---|---|---|
-| tq3/nvfp4 | none | 23.6% | k, v | 5e-4 | 93.22 -> 93.40 | 0.01416 -> 0.01312 |
-| tq3/nvfp4 | none | 23.6% | q, k, v, o | 5e-4 | 93.22 -> 93.45 | 0.01416 -> 0.01297 |
+| K/V format | window | KV size | LoRA on | train data | steps, lr | moby top-1 before -> after | moby KL | wikitext top-1 | wikitext KL |
+|---|---|---|---|---|---|---|---|---|---|
+| tq3/nvfp4 | none | 23.6% | k, v | wikitext | 300, 5e-4 | 93.22 -> 93.40 | 0.01416 -> 0.01312 | | |
+| tq3/nvfp4 | none | 23.6% | q, k, v, o | wikitext | 300, 5e-4 | 93.22 -> 93.45 | 0.01416 -> 0.01297 | | |
+| tq3/nvfp4 | r128 s4 | 24.9% | q, k, v, o + MLP | wikitext | 300, 1e-3 | diverged (training loss 0.010 -> 0.078), stopped | | | |
+| tq3/nvfp4 | r128 s4 | 24.9% | q, k, v, o + MLP | wikitext | 300, 2e-4 | 95.93 -> 95.20 | 0.00565 -> 0.00730 | | |
+| tq3/nvfp4 | r128 s4 | 24.9% | q, k, v, o | mixed | 300, 5e-4 | 95.93 -> 96.23 | 0.00565 -> 0.00450 | 95.04 -> 95.30 | 0.01388 -> 0.00949 |
+| tq3/nvfp4 | r128 s4 | 24.9% | q, k, v, o + MLP | mixed | 300, 1e-4 | 95.93 -> 96.12 | 0.00565 -> 0.00479 | 95.04 -> 95.60 | 0.01388 -> 0.00945 |
 
-- Attention-only LoRA recovers almost nothing. These block formats scale each block, so the relative error does not change when K or V is rescaled. The adapters can only make later layers more robust to the noise.
+"mixed" = wikitext, code_tail, gsm8k and alice29, sampled equally. Moby is never trained on, and the wikitext eval windows are cut out of training.
+
+- Training on wikitext alone overfits to that domain: the held-out moby text gets worse. Training on mixed text fixes this, giving moby a 20% lower KL and wikitext a 32% lower KL.
+- Attention-only LoRA without the window recovers almost nothing. These block formats scale each block, so the relative error does not change when K or V is rescaled. The adapters can only make later layers more robust to the noise.
+- LoRA on the MLPs adds nothing over attention-only LoRA at these settings.
 - LoRA with a bf16 cache drifts the model (96.3% to 96.9% top-1 against the original). The adapters learn to correct for the noise, and over-correct when it is absent.

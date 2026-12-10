@@ -199,8 +199,9 @@ def selftest():
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--model")
-    ap.add_argument("--train-text", default="wikitext.txt")
-    ap.add_argument("--eval-text", default="moby.txt")
+    ap.add_argument("--train-text", default="wikitext.txt,code_tail.txt,gsm8k.txt,alice29.txt",
+                    help="comma list; each text is sampled equally; eval windows are cut out of any text also used for eval")
+    ap.add_argument("--eval-text", default="moby.txt,wikitext.txt", help="comma list; first --eval-windows windows of each")
     ap.add_argument("--fmt", default="tq4/tq3", help="K/V format(s), kvs_eval syntax: 'K/V', or per-layer a:b:c:d:e:f")
     ap.add_argument("--targets", default="k,v", help="LoRA on these projections of the full-attention layers: q,k,v,o")
     ap.add_argument("--rank", type=int, default=16)
@@ -232,12 +233,21 @@ def main():
         p.requires_grad_(False)
     tok = AutoTokenizer.from_pretrained(a.model)
     read = lambda p: tok(open(p, encoding="utf-8", errors="ignore").read(), return_tensors="pt").input_ids
-    ev_all, train_ids = read(a.eval_text), read(a.train_text)
-    if ev_all.shape[1] < a.eval_len * a.eval_windows or train_ids.shape[1] < 4 * a.seq_len:
-        sys.exit("text too short")
-    ev_ids = [ev_all[:, w * a.eval_len:(w + 1) * a.eval_len].to(dev) for w in range(a.eval_windows)]
-    if a.train_text == a.eval_text:  # never train on the eval windows
-        train_ids = train_ids[:, a.eval_len * a.eval_windows:]
+    n_ev = a.eval_len * a.eval_windows
+    evals, train = {}, []
+    for p in a.eval_text.split(","):
+        ids = read(p)
+        if ids.shape[1] < n_ev:
+            sys.exit(f"{p}: too short for the eval windows")
+        evals[p] = [ids[:, w * a.eval_len:(w + 1) * a.eval_len].to(dev) for w in range(a.eval_windows)]
+    for p in a.train_text.split(","):
+        ids = read(p)
+        if p in evals:  # never train on the eval windows
+            ids = ids[:, n_ev:]
+        if ids.shape[1] < 2 * a.seq_len:
+            sys.exit(f"{p}: too short to train on")
+        train.append(ids)
+    print("train texts (sampled equally):", ", ".join(f"{p} {t.shape[1]} tok" for p, t in zip(a.train_text.split(","), train)))
 
     fmts = {k: ste(f) for k, f in kvq_eval.FORMATS.items()}
     kv = E.KVShare(model, fmts)
@@ -259,23 +269,26 @@ def main():
 
     Wb = model.get_output_embeddings().weight.detach()
     Wf = Wb.float()
-    before = evaluate(model, kv, cfg, none_cfg, ev_ids, Wf, lora_on=False)
-    print(fmt_row("BEFORE (post-training quant)", before), flush=True)
+    run_eval = lambda c, on: {p: evaluate(model, kv, c, none_cfg, w, Wf, lora_on=on) for p, w in evals.items()}
+    before = run_eval(cfg, False)
+    for p, m in before.items():
+        print(fmt_row(f"BEFORE (post-training quant) {p}", m), flush=True)
+    name = f"{a.model.rstrip('/').split('/')[-1]} | {a.fmt} r{a.recent} s{a.sink} | {100 * size:.1f}%"
     if a.steps == 0:
-        print(f"RESULT | {a.model.rstrip('/').split('/')[-1]} | {a.fmt} r{a.recent} s{a.sink} | {100 * size:.1f}% | PTQ "
-              f"| top1 {100 * before['top1']:.2f} | KL {before['kl']:.5f}")
+        print(f"RESULT | {name} | PTQ | " + " | ".join(f"{p} top1 {100 * m['top1']:.2f} KL {m['kl']:.5f}" for p, m in before.items()))
         return
 
     opt = torch.optim.AdamW(params, lr=a.lr, weight_decay=0.0)
     sched = torch.optim.lr_scheduler.OneCycleLR(opt, a.lr, total_steps=a.steps, pct_start=0.05)
     rng = random.Random(a.seed)
-    T = train_ids.shape[1]
     t0 = time.time()
+    hist = []
     for step in range(a.steps):
         run = 0.0
         for _ in range(a.accum):
-            s = rng.randrange(0, T - a.seq_len)
-            ids = train_ids[:, s:s + a.seq_len].to(dev)
+            src = train[rng.randrange(len(train))]
+            s = rng.randrange(0, src.shape[1] - a.seq_len)
+            ids = src[:, s:s + a.seq_len].to(dev)
             kv.set(none_cfg)
             LoRALinear.on = False
             with torch.no_grad():
@@ -289,20 +302,22 @@ def main():
         opt.step()
         opt.zero_grad(set_to_none=True)
         sched.step()
+        hist.append(run)
         if step % 20 == 0 or step == a.steps - 1:
-            print(f"step {step + 1}/{a.steps} loss {run:.5f} {time.time() - t0:.0f}s "
+            print(f"step {step + 1}/{a.steps} loss(20-step mean) {sum(hist[-20:]) / len(hist[-20:]):.5f} {time.time() - t0:.0f}s "
                   f"maxmem {torch.cuda.max_memory_allocated() / 2 ** 30:.1f}GB", flush=True)
 
     torch.save({"targets": targets, "rank": a.rank, "fmt": a.fmt, "mlp": a.mlp,
                 "lora": {k: {"A": m.A.detach().cpu(), "B": m.B.detach().cpu()} for k, m in loras.items()}}, a.save)
-    after = evaluate(model, kv, cfg, none_cfg, ev_ids, Wf)
-    lora_only = evaluate(model, kv, none_cfg, none_cfg, ev_ids, Wf)
-    ref_ppl = float(torch.exp(torch.tensor(after["nll_r"])))
-    print(fmt_row("AFTER (QAT)", after))
-    print(fmt_row("LoRA only, bf16 cache", lora_only))
-    print(f"RESULT | {a.model.rstrip('/').split('/')[-1]} | {a.fmt} r{a.recent} s{a.sink} | {100 * size:.1f}% | {a.targets}{'+mlp' if a.mlp else ''} r{a.rank} "
-          f"| {a.steps}x{a.accum}x{a.seq_len} lr{a.lr} | top1 {100 * before['top1']:.2f} -> {100 * after['top1']:.2f} "
-          f"| KL {before['kl']:.5f} -> {after['kl']:.5f} | PPL ref {ref_ppl:.3f} | {a.save}")
+    after, lora_only = run_eval(cfg, True), run_eval(none_cfg, True)
+    for p in evals:
+        print(fmt_row(f"AFTER (QAT) {p}", after[p]))
+        print(fmt_row(f"LoRA only, bf16 cache {p}", lora_only[p]))
+    print(f"RESULT | {name} | {a.targets}{'+mlp' if a.mlp else ''} r{a.rank} | {a.steps}x{a.accum}x{a.seq_len} lr{a.lr} | "
+          + " | ".join(f"{p} top1 {100 * before[p]['top1']:.2f} -> {100 * after[p]['top1']:.2f} "
+                       f"KL {before[p]['kl']:.5f} -> {after[p]['kl']:.5f}" for p in evals) + f" | {a.save}")
+    if win:
+        win.remove()
     kv.remove()
 
 

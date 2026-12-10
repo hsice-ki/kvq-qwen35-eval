@@ -217,6 +217,25 @@ for _bits in (2, 3, 4):
     BITS[f"tq{_bits}"] = _bits + 16 / 256
 
 
+# "lm<b>" / "lm<b>_16": no rotation; per block of 32 (or 16) values store an FP8 E4M3 scale that maps the
+# block's largest magnitude onto the top codeword (NF4-style, so outliers are not clipped), and round to the
+# same b-bit Gaussian Lloyd-Max codebook. Bits = b + 8/32 (or b + 8/16).
+def fq_lm(x, bits, block=32):
+    _, c, mids = _tq_consts(256, bits, x.device)
+    xb = _blocks(x, block)
+    s = (xb.abs().amax(-1, keepdim=True) / c[-1]).clamp(max=448.0).to(torch.float8_e4m3fn).float()
+    safe = torch.where(s > 0, s, torch.ones_like(s))
+    out = torch.where(s > 0, c[torch.bucketize(xb / safe, mids)] * safe, torch.zeros_like(xb))
+    return out.reshape(x.shape).to(x.dtype)
+
+
+for _bits in (2, 3, 4):
+    for _blk in (32, 16):
+        _n = f"lm{_bits}" + ("" if _blk == 32 else f"_{_blk}")
+        FORMATS[_n] = (lambda b, k: lambda x: fq_lm(x, b, k))(_bits, _blk)
+        BITS[_n] = _bits + 8 / _blk
+
+
 # --------------------------------------------------------------------------- hooks
 class KVQuant:
     """Fake-quantizes K (after RoPE) and V of every full-attention layer."""
@@ -377,8 +396,9 @@ def selftest():
         errs[name] = err
         print(f"{name:8s} {err:9.4f} {str(idem):>11s} {BITS[name]:5.2f}")
         # exempt: jit* add random noise; s4h* on this 2-D test input keep the first 4 *columns* (the sink axis is
-        # tokens only for 3-D/4-D K/V), which the Hadamard then mixes, so a second pass differs; tq* store a new norm
-        if not idem and name not in ("none", "nvfp4g") and not name.startswith(("s4h", "jit", "tq")):
+        # tokens only for 3-D/4-D K/V), which the Hadamard then mixes, so a second pass differs; tq*/lm* store a new
+        # norm / fp8 scale on the second pass
+        if not idem and name not in ("none", "nvfp4g") and not name.startswith(("s4h", "jit", "tq", "lm")):
             print("not idempotent:", name)
             ok = False
     zero = torch.zeros(4, 32)
@@ -404,6 +424,10 @@ def selftest():
         if abs(mse / want - 1) > 0.08:
             print(f"tq{b}: MSE {mse:.5f}, expected about {want}")
             ok = False
+    lm = [float(((fq_lm(gx, b) - gx) ** 2).mean()) for b in (2, 3, 4)]
+    if not (lm[0] > lm[1] > lm[2] and lm[2] < 0.02):  # absmax scaling of 32 Gaussians costs some MSE vs Lloyd-Max 0.0095
+        print("lm MSE ordering/size unexpected:", lm)
+        ok = False
     # the rotation spreads the outlier channel, so tq4 beats a plain 4-bit codebook on x
     if not errs["tq4"] < errs["q4_0"]:
         print("tq4 should beat q4_0 on input with an outlier channel")
