@@ -54,6 +54,8 @@ def main():
     ap.add_argument("--decoys", type=int, default=0, help="number of 'decoy code' sentences inserted in the filler")
     ap.add_argument("--hard", action="store_true", help="state the key once, use 8 digits")
     ap.add_argument("--lora", help="LoRA adapters from kvq_qat.py (applied to every config, including none)")
+    ap.add_argument("--recent", type=int, default=0, help="keep the last N tokens' K/V in bf16 (kvq_qat.Window)")
+    ap.add_argument("--sink", type=int, default=0, help="keep the first N tokens' K/V in bf16")
     args = ap.parse_args()
 
     from transformers import AutoTokenizer
@@ -71,6 +73,9 @@ def main():
     import kvq_eval
     fmts.update(kvq_eval.FORMATS)
     kv = E.KVShare(model, fmts)
+    if args.recent or args.sink:
+        import kvq_qat
+        kvq_qat.Window(model, kv, fmts, args.recent, args.sink)
     cfgs = [E.parse_config(c.strip(), kv.n) for c in args.configs.split(",")]
     lengths = [int(x) for x in args.lengths.split(",")]
     depths = [float(x) for x in args.depths.split(",")]

@@ -59,7 +59,21 @@ Setup unless noted: gpu-server RTX 3060, bf16, eval on `moby.txt` (2 windows of 
 | lm3/lm4 | r128 | 24.6% | 86.02% | 0.06904 | 86.47% | 0.09094 |
 | lm4/lm4 | none | 26.6% | 93.77% | 0.01154 | 93.69% | 0.01594 |
 
-- With the window, the non-rotated `lm3` on K beats rotated `tq3` by about 0.9 points. This matches #83: rotation hurts on Qwen3.5.
+Closer to 25%:
+
+| model | K/V format | window | size at 8192 | moby top-1 | moby KL | wikitext top-1 | wikitext KL |
+|---|---|---|---|---|---|---|---|
+| 0.8B | lm3/lm4 | r64 s4 | 24.1% | 96.44% | 0.00469 | 95.32% | 0.00994 |
+| 0.8B | lm3_16/lm4 | r64 s4 | 24.8% | 96.86% | 0.00348 | 96.20% | 0.00726 |
+| 0.8B | lm3/lm4_16 | r64 s4 | 24.8% | 96.38% | 0.00459 | 95.56% | 0.00967 |
+| 0.8B | lm3_16/lm4 | r96 s4 | 25.1% | 97.09% | 0.00320 | 96.38% | 0.00660 |
+| 2B | nvfp4/nvfp4 | none | 28.1% | 96.37% | 0.00441 | 96.18% | 0.00517 |
+| 2B | **lm3/lm4** | r128 s4 | **24.7%** | **97.08%** | 0.00315 | 96.89% | 0.00538 |
+| 2B | **lm3_16/lm4** | r64 s4 | **24.8%** | **97.30%** | 0.00257 | 96.83% | 0.00460 |
+
+- With the window, the non-rotated `lm3` on K beats rotated `tq3` by about 0.9 points.
+- Spending the extra bits on K block size (lm3_16) helps more than spending them on V (lm4_16).
+- 2B passes the top-1 target on moby at under 25% with no training. Wikitext is 0.1 to 0.2 points short. This matches #83: rotation hurts on Qwen3.5.
 - `lm` needs both the sink tokens and the recent window in bf16. Without them it is much worse than nvfp4. The cause is not FP8 scale saturation: the largest K/V magnitude in 1024 tokens of moby is 37. Token 0's V has a few entries 5 to 10 times larger than the rest of its block (layer 3: 37 vs a median of 4). The `lm` codebook has an even number of levels and no zero, so the small entries in such a block are pushed to about ±0.11 x the block max. That damages the attention-sink token, which every query attends to. nvfp4 has a zero level, so it survives. A codebook with a zero level may remove the need for the sink, but this is untested.
 
 ## QAT (LoRA plus straight-through fake quant, 0.8B)
@@ -81,3 +95,19 @@ Rank 16, loss = KL to the original model, 4 x 2048 tokens per step.
 - Attention-only LoRA without the window recovers almost nothing. These block formats scale each block, so the relative error does not change when K or V is rescaled. The adapters can only make later layers more robust to the noise.
 - LoRA on the MLPs adds nothing over attention-only LoRA at these settings.
 - LoRA with a bf16 cache drifts the model (96.3% to 96.9% top-1 against the original). The adapters learn to correct for the noise, and over-correct when it is absent.
+- On the better `lm3/lm4` format (r128 s4, 600 steps, q/k/v/o, mixed data), QAT does not help: moby goes from 96.76 to 96.54, and wikitext from 95.84 to 95.70 (KL 0.00856 to 0.00804). The LoRA-only drift (97.68% with a bf16 cache) cancels what QAT recovers.
+
+## Task accuracy (0.8B, lm3/lm4)
+
+Multiple choice uses sinks only and no recent window (the strict case, 23.5% cache): the prompts are short, so a 128-token window would hold the whole prompt in bf16. Passkey uses r128 s4. "bf16" is the original model with a bf16 cache, run through the same window code path.
+
+| test | bf16 | PTQ lm3/lm4 | ratio | QAT (q4a) lm3/lm4 | ratio |
+|---|---|---|---|---|---|
+| ARC-Easy acc (500) | 63.2 | 63.8 | 101.0% | 63.0 | 99.7% |
+| ARC-Easy acc_norm | 61.2 | 60.6 | 99.0% | 61.2 | 100.0% |
+| HellaSwag acc (500) | 42.2 | 41.0 | 97.2% | 42.4 | 100.5% |
+| HellaSwag acc_norm | 49.0 | 49.4 | 100.8% | 48.6 | 99.2% |
+| Passkey 4k / 8k / 16k (100 each) | 300/300 | 299/300 | 99.7% | 299/300 | 99.7% |
+
+- Task accuracy is not the binding constraint. Every ratio is at least 97%, even in the strict multiple-choice case. Top-1 agreement is the hard target.
+- Through the window code path, bf16 ARC-Easy scores 63.2. Through the stock attention path (`mc_final.md`) it scores 63.8. The masked attention gives slightly different bf16 numbers. All rows in this table use the same path.

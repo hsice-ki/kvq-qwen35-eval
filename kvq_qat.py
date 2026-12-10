@@ -15,6 +15,7 @@ The saved adapters load into kvs_mc.py / kvs_passkey.py with --lora PATH.
 """
 import argparse
 import random
+import re
 import sys
 import time
 
@@ -111,6 +112,74 @@ class Window:
         self.table[self.impl] = self.orig
 
 
+def fq_lm_lsq(x, bits, block):
+    """kvq_eval.fq_lm with the block scale kept in the graph (LSQ-style): only the codeword rounding and the
+    FP8 rounding of the scale are straight-through, so a learned pre-scale gets a gradient via the block max."""
+    import kvq_eval
+    _, c, mids = kvq_eval._tq_consts(256, bits, x.device)
+    xb = x.float().reshape(-1, block)
+    s = xb.abs().amax(-1, keepdim=True) / c[-1]
+    s = s + (s.clamp(max=448.0).to(torch.float8_e4m3fn).float() - s).detach()
+    safe = torch.where(s > 0, s, torch.ones_like(s))
+    u = xb / safe
+    out = (u + (c[torch.bucketize(u.detach(), mids)] - u).detach()) * safe
+    return torch.where(s > 0, out, torch.zeros_like(out)).reshape(x.shape).to(x.dtype)
+
+
+class Smooth(torch.nn.Module):
+    """Learned per-channel scales that leave the bf16 model unchanged.
+
+    K: quantize k*s and divide by s after. q.k is unchanged if q carries 1/s, and both fold into the
+    (1 + weight) of k_norm / q_norm. Those weights are shared by all heads, so s is per head_dim channel,
+    tied for each RoPE pair (i, i + rotary_dim/2). V: quantize v*s, divide by s; folds into v_proj rows and
+    o_proj columns. After training, fold() writes the scales into the weights and the wrapper is removed.
+    """
+
+    def __init__(self, layers, cfg):
+        super().__init__()
+        self.layers = layers
+        D = layers[0].head_dim
+        hkv = layers[0].k_proj.out_features // D
+        self.D, self.hkv = D, hkv
+        prf = getattr(cfg, "partial_rotary_factor", None) or (getattr(cfg, "rope_parameters", None) or {}).get(
+            "partial_rotary_factor", 1.0)  # transformers 5 keeps it in rope_parameters
+        rot = int(D * prf)
+        self.half, self.rot = rot // 2, rot
+        self.pk = torch.nn.Parameter(torch.zeros(len(layers), D, device=layers[0].k_proj.weight.device))
+        self.pv = torch.nn.Parameter(torch.zeros(len(layers), hkv * D, device=layers[0].k_proj.weight.device))
+
+    def sk(self, o):
+        p = self.pk[o]
+        p = torch.cat([p[:self.half], p[:self.half], p[self.rot:]])  # tie RoPE pairs
+        return p.exp()
+
+    def sv(self, o):
+        return self.pv[o].exp()
+
+    def wrap(self, kv, f):
+        def g(x):
+            s = self.sk(kv.cur) if x.dim() == 4 else self.sv(kv.cur)
+            return (f(x * s.to(x.dtype)) / s).to(x.dtype)
+        return g
+
+    @torch.no_grad()
+    def fold(self):
+        for o, at in enumerate(self.layers):
+            sk, sv = self.sk(o).float(), self.sv(o).float()
+            at.k_norm.weight.copy_((1 + at.k_norm.weight.float()) * sk - 1)
+            at.q_norm.weight.copy_((1 + at.q_norm.weight.float()) / sk - 1)
+            vp = at.v_proj.base if isinstance(at.v_proj, LoRALinear) else at.v_proj
+            op = at.o_proj.base if isinstance(at.o_proj, LoRALinear) else at.o_proj
+            vp.weight.copy_(vp.weight.float() * sv[:, None])
+            if vp.bias is not None:
+                vp.bias.copy_(vp.bias.float() * sv)
+            groups = op.in_features // (self.hkv * self.D)  # q heads per kv head
+            inv = (1 / sv).view(self.hkv, 1, self.D).expand(self.hkv, groups, self.D).reshape(-1)
+            op.weight.copy_(op.weight.float() * inv[None, :])
+        self.pk.zero_()  # scales now live in the weights; the wrapper becomes a no-op
+        self.pv.zero_()
+
+
 def all_mlps(model):
     return [m for m in model.modules() if all(hasattr(m, f"{t}_proj") for t in ("gate", "up", "down"))]
 
@@ -124,7 +193,12 @@ def load_lora(model, path):
     for k, m in loras.items():
         m.A.data.copy_(ck["lora"][k]["A"])
         m.B.data.copy_(ck["lora"][k]["B"])
-    print(f"loaded LoRA {path}: targets {ck['targets']} rank {ck['rank']} fmt {ck.get('fmt')}")
+    if ck.get("smooth"):
+        sm = Smooth(layers, model.config.get_text_config())
+        sm.pk.data.copy_(ck["smooth"]["pk"])
+        sm.pv.data.copy_(ck["smooth"]["pv"])
+        sm.fold()
+    print(f"loaded {path}: LoRA {ck['targets']} rank {ck['rank']}, smooth {bool(ck.get('smooth'))}, fmt {ck.get('fmt')}")
     return loras
 
 
@@ -192,6 +266,38 @@ def selftest():
     ok &= torch.equal((far | near).int(), torch.tril(torch.ones(6, 6, dtype=torch.int)))  # causal, every key once
     ok &= not bool((far & near).any())
     ok &= near[5].tolist() == [True, False, False, False, True, True] and far[5].tolist() == [False, True, True, True, False, False]
+    # Smooth: with random scales, (a) the quantized model with the wrapper equals the folded model with the plain
+    # format, and (b) folding leaves the unquantized model unchanged. Tiny random Qwen3.5, fp32, CPU.
+    try:
+        import kvq_eval
+        import kvs_eval as E
+        model = E.tiny_model("cpu").float()
+        ids = torch.randint(0, model.config.vocab_size, (1, 64), generator=torch.Generator().manual_seed(0))
+        fq = lambda x: kvq_eval.fq_lm(x, 3)
+        fmts = {"none": lambda x: x}
+        kv = E.KVShare(model, fmts)
+        sm = Smooth(kv.layers, model.config)
+        with torch.no_grad():
+            sm.pk.normal_(0, 0.5)
+            sm.pv.normal_(0, 0.5)
+        fmts["q"] = sm.wrap(kv, fq)
+        kv.set(E.parse_config("none", kv.n))
+        h0 = E.final_hidden(model, ids)
+        kv.set(E.parse_config("none+q", kv.n))
+        hq = E.final_hidden(model, ids)
+        sm.fold()
+        fmts["q"] = fq
+        hq2 = E.final_hidden(model, ids)
+        kv.set(E.parse_config("none", kv.n))
+        h1 = E.final_hidden(model, ids)
+        d_plain = float((h1 - h0).abs().max() / h0.abs().max())
+        d_quant = float((hq2 - hq).abs().max() / hq.abs().max())
+        print(f"smooth fold: bf16-path change {d_plain:.2e}, quantized-path change {d_quant:.2e}, "
+              f"quant effect {float((hq - h0).abs().max() / h0.abs().max()):.2e}")
+        ok &= d_plain < 1e-4 and d_quant < 1e-3
+        kv.remove()
+    except ImportError as e:
+        print("smooth fold test skipped:", e)
     print("SELFTEST", "OK" if ok else "FAILED")
     return ok
 
@@ -206,6 +312,8 @@ def main():
     ap.add_argument("--targets", default="k,v", help="LoRA on these projections of the full-attention layers: q,k,v,o")
     ap.add_argument("--rank", type=int, default=16)
     ap.add_argument("--mlp", action="store_true", help="also LoRA gate/up/down_proj of every layer's MLP")
+    ap.add_argument("--smooth", action="store_true",
+                    help="learn per-channel K/V scales that fold into k_norm/q_norm and v_proj/o_proj (no model drift)")
     ap.add_argument("--recent", type=int, default=0, help="keep the last N tokens' K/V in bf16 (KIVI-style window)")
     ap.add_argument("--sink", type=int, default=0, help="keep the first N tokens' K/V in bf16")
     ap.add_argument("--steps", type=int, default=300)
@@ -249,8 +357,13 @@ def main():
         train.append(ids)
     print("train texts (sampled equally):", ", ".join(f"{p} {t.shape[1]} tok" for p, t in zip(a.train_text.split(","), train)))
 
-    fmts = {k: ste(f) for k, f in kvq_eval.FORMATS.items()}
+    fmts = {}
     kv = E.KVShare(model, fmts)
+    smooth = Smooth(kv.layers, model.config.get_text_config()) if a.smooth else None
+    for k, f in kvq_eval.FORMATS.items():
+        m = re.fullmatch(r"lm(\d)(?:_(\d+))?", k)
+        base = (lambda b, blk: lambda x: fq_lm_lsq(x, b, blk))(int(m[1]), int(m[2] or 32)) if m and smooth else ste(f)
+        fmts[k] = smooth.wrap(kv, base) if smooth and k != "none" else base  # the reference stays exact
     win = Window(model, kv, fmts, a.recent, a.sink) if a.recent or a.sink else None
     cfg, none_cfg = E.parse_config("none+" + a.fmt, kv.n), E.parse_config("none", kv.n)
     bits = tuple([kvq_eval.BITS[f] for f in x] if isinstance(x, list) else kvq_eval.BITS[x]
@@ -263,6 +376,8 @@ def main():
     targets = [t.strip() for t in a.targets.split(",") if t.strip()]
     loras = add_lora(kv.layers, targets, a.rank, all_mlps(model) if a.mlp else ())
     params = [p for m in loras.values() for p in (m.A, m.B)]
+    if smooth:
+        params += [smooth.pk, smooth.pv]
     print(f"fmt {a.fmt} KV size {100 * size:.1f}% | LoRA {targets} rank {a.rank} on {kv.n} attention layers"
           f"{' + every MLP' if a.mlp else ''}, "
           f"{sum(p.numel() for p in params) / 1e6:.2f}M params", flush=True)
@@ -307,7 +422,14 @@ def main():
             print(f"step {step + 1}/{a.steps} loss(20-step mean) {sum(hist[-20:]) / len(hist[-20:]):.5f} {time.time() - t0:.0f}s "
                   f"maxmem {torch.cuda.max_memory_allocated() / 2 ** 30:.1f}GB", flush=True)
 
-    torch.save({"targets": targets, "rank": a.rank, "fmt": a.fmt, "mlp": a.mlp,
+    sm_state = None
+    if smooth:
+        sm_state = {"pk": smooth.pk.detach().cpu().clone(), "pv": smooth.pv.detach().cpu().clone()}
+        sk = torch.stack([smooth.sk(o) for o in range(kv.n)]).detach()
+        sv = torch.stack([smooth.sv(o) for o in range(kv.n)]).detach()
+        print(f"learned scales: K {float(sk.min()):.3f}..{float(sk.max()):.3f}, V {float(sv.min()):.3f}..{float(sv.max()):.3f}")
+        smooth.fold()  # evaluate the deployable model: scales folded into the weights
+    torch.save({"targets": targets, "rank": a.rank, "fmt": a.fmt, "mlp": a.mlp, "smooth": sm_state,
                 "lora": {k: {"A": m.A.detach().cpu(), "B": m.B.detach().cpu()} for k, m in loras.items()}}, a.save)
     after, lora_only = run_eval(cfg, True), run_eval(none_cfg, True)
     for p in evals:
