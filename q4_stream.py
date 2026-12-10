@@ -58,6 +58,33 @@ class FP8Gather(torch.nn.Module):
         return out.reshape(*ids.shape, self.dim)
 
 
+def _chunked_indexer(self, hidden_states, position_embeddings, attention_mask, cache=None, **kwargs):
+    """Same as Qwen4MoeTextQSAIndexer.forward without a cache, but the [tokens, heads, groups] score tensor is built
+    in query chunks (4 GiB at 32K tokens otherwise). Selection is identical; checked against the original at 8K."""
+    from transformers.models.qwen4_moe import modeling_qwen4_moe as mq
+    B, T, _ = hidden_states.shape
+    shape = (B, T, -1, self.index_head_dim)
+    qk = self.index_qk_proj(hidden_states)
+    q, k = torch.split(qk, [self.index_n_heads * self.index_head_dim, self.index_kv_heads * self.index_head_dim], dim=-1)
+    q = self.q_layernorm(q.reshape(*shape))
+    q = mq.apply_rotary_pos_emb(q, cos=position_embeddings[0], sin=position_embeddings[1], unsqueeze_dim=2)
+    k = k.reshape(*shape).squeeze(2)
+    cos, sin = position_embeddings
+    rope_dim = cos.shape[-1]
+    states = torch.cat((k, cos.expand(B, -1, -1), sin.expand(B, -1, -1)), dim=-1)
+    groups, _tail = mq.prepare_compression_groups(states, attention_mask, group_size=self.compress_ratio, tail=None, **kwargs)
+    keys, cg, sg = groups.split([self.index_head_dim, rope_dim, rope_dim], dim=-1)
+    k = self.k_layernorm(keys.float().mean(dim=2).to(k.dtype))
+    k = mq.apply_rotary_pos_emb(k.unsqueeze(2), cos=cg[:, :, 0], sin=sg[:, :, 0], unsqueeze_dim=2).squeeze(2)
+    kf = k.float()
+    out = []
+    for i in range(0, T, 2048):
+        sc = torch.einsum("bthd,bgd->bthg", q[:, i:i + 2048].float(), kf)  # matmul would expand kt to [B, chunk, D, G]
+        out.append(sc.relu().sum(dim=-2) / math.sqrt(self.index_head_dim))
+    scores = torch.cat(out, dim=1)
+    return mq.select_compression_indices(scores, attention_mask, self.token_budget, group_size=self.compress_ratio, **kwargs)
+
+
 def load_streaming(path, device="cuda", dtype=torch.bfloat16, ngram=True):
     from transformers import AutoConfig, AutoModelForCausalLM
     ck = Ckpt(path)
@@ -126,6 +153,9 @@ def load_streaming(path, device="cuda", dtype=torch.bfloat16, ngram=True):
             mod.to("meta")
             return None
 
+        if getattr(layer, "self_attn", None) is not None and os.environ.get("Q4_CHUNK_INDEXER", "1") == "1":
+            import types
+            layer.self_attn.indexer.forward = types.MethodType(_chunked_indexer, layer.self_attn.indexer)
         ex0 = layer.mlp.experts
 
         def chunked(h, idx, w, _f=ex0.forward, n=4096):  # long inputs: bound the [tokens, top_k, hidden] intermediate
@@ -161,6 +191,7 @@ class FreezeSelection:
         """selection=False keeps the indexer live; idx_fn then fake-quantizes its compressed key cache in replay mode."""
         self.mode, self.store, self.rstore = "off", {}, {}
         self.selection, self.idx_fn, self.overlap = selection, idx_fn, []
+        dev0 = torch.device("cuda")
         from transformers.models.qwen4_moe import modeling_qwen4_moe as mq
         for L, layer in enumerate(model.model.layers):
             if routing:
@@ -190,7 +221,7 @@ class FreezeSelection:
 
             def fwd(*a, _o=orig, _i=idx, **k):
                 if self.mode == "replay" and self.selection:
-                    return self.store[_i.layer_idx]
+                    return self.store[_i.layer_idx].to(dev0, non_blocking=True).long()
                 base = mq.apply_rotary_pos_emb
                 if self.mode == "replay" and self.idx_fn is not None:
                     # the compressed key is the only [B, groups, 1, D] tensor rotated inside the indexer
@@ -201,9 +232,9 @@ class FreezeSelection:
                 finally:
                     mq.apply_rotary_pos_emb = base
                 if self.mode == "record":
-                    self.store[_i.layer_idx] = out
+                    self.store[_i.layer_idx] = out.to(torch.int32).cpu()  # int64 on the GPU is 0.5 GB per layer at 32K
                 elif self.mode == "replay":
-                    self.overlap.append(_overlap(out, self.store[_i.layer_idx]))
+                    self.overlap.append(_overlap(out, self.store[_i.layer_idx].to(out.device).long()))
                 return out
 
             idx.forward = fwd
