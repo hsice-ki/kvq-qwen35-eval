@@ -1,0 +1,310 @@
+#!/usr/bin/env python3
+"""
+kvq_qat.py - quantization-aware training for a low-bit KV cache on Qwen3.5.
+
+Every full-attention layer stores K (after RoPE) and V in a fake-quantized format (kvq_eval.FORMATS).
+Rounding is passed straight through in the backward pass (STE). Only LoRA adapters train, on the
+projections chosen with --targets in the full-attention layers. Loss = KL(original model with a bf16
+cache || adapted model with the quantized cache) over the next-token distribution, so the reference
+never moves: BEFORE is plain post-training quantization, AFTER is QAT, both against the original model.
+
+  python kvq_qat.py --model PATH --fmt tq4/tq3 --steps 300 --save qat.pt
+  python kvq_qat.py --selftest            # LoRA/STE unit checks, no model
+
+The saved adapters load into kvs_mc.py / kvs_passkey.py with --lora PATH.
+"""
+import argparse
+import random
+import sys
+import time
+
+import torch
+from torch.utils.checkpoint import checkpoint
+
+
+class LoRALinear(torch.nn.Module):
+    """base(x) + scale * B(A(x)); B starts at zero so training starts from the original model."""
+
+    on = True  # class-wide switch: the reference pass runs without LoRA
+
+    def __init__(self, base, rank, alpha):
+        super().__init__()
+        self.base = base
+        dev = base.weight.device
+        self.A = torch.nn.Parameter(torch.randn(rank, base.in_features, device=dev) / base.in_features ** 0.5)
+        self.B = torch.nn.Parameter(torch.zeros(base.out_features, rank, device=dev))
+        self.scale = alpha / rank
+
+    def forward(self, x):
+        if not LoRALinear.on:
+            return self.base(x)
+        return self.base(x) + ((x.float() @ self.A.T) @ self.B.T * self.scale).to(x.dtype)
+
+
+def ste(f):
+    """Forward: f(x). Backward: identity (straight-through estimator)."""
+    return lambda x: x + (f(x) - x).detach()
+
+
+def add_lora(layers, targets, rank, mlps=()):
+    """Wrap <t>_proj of each attention layer, and gate/up/down_proj of each MLP in mlps. Returns {name: LoRALinear}."""
+    out = {}
+    for o, at in enumerate(layers):
+        for t in targets:
+            m = LoRALinear(getattr(at, f"{t}_proj"), rank, 2 * rank)
+            setattr(at, f"{t}_proj", m)
+            out[f"{o}.{t}"] = m
+    for i, mlp in enumerate(mlps):
+        for t in ("gate", "up", "down"):
+            m = LoRALinear(getattr(mlp, f"{t}_proj"), rank, 2 * rank)
+            setattr(mlp, f"{t}_proj", m)
+            out[f"mlp{i}.{t}"] = m
+    return out
+
+
+class Window:
+    """Keep the last `recent` tokens and the first `sink` tokens of the cache in full precision.
+
+    Each format call stashes its input (the unquantized K after RoPE, or V), and the attention function
+    attends over [quantized K/V ; full K/V] with a mask: query t sees quantized key j only when
+    sink <= j <= t - recent, and the full-precision key j only when j < sink or t - recent < j <= t.
+    Teacher-forced (one forward over the whole sequence) only, like the sink variants in kvq_eval.
+    """
+
+    def __init__(self, model, kv, fmts, recent, sink):
+        from transformers.modeling_utils import ALL_ATTENTION_FUNCTIONS
+        self.kv, self.recent, self.sink, self.full = kv, recent, sink, {}
+        for name, f in list(fmts.items()):
+            fmts[name] = self._stash(f)
+        impl = kv.layers[0].config._attn_implementation
+        self.table, self.impl, self.orig = ALL_ATTENTION_FUNCTIONS, impl, ALL_ATTENTION_FUNCTIONS[impl]
+        ALL_ATTENTION_FUNCTIONS[impl] = self.attend
+
+    def _stash(self, f):
+        def g(x):
+            self.full[(self.kv.cur, x.dim())] = x  # dim 4 = K [B,H,T,D] (post-RoPE call comes last), dim 3 = V [B,T,H*D]
+            return f(x)
+        return g
+
+    def mask(self, T, device):
+        t = torch.arange(T, device=device)[:, None]
+        j = torch.arange(T, device=device)[None, :]
+        near = (j <= t) & ((j > t - self.recent) | (j < self.sink))
+        far = (j <= t) & ~near
+        return torch.cat([far, near], 1)
+
+    def attend(self, module, q, k, v, attention_mask, scaling=None, **kw):
+        o = self.kv.ordinal[module.layer_idx]
+        kf = self.full[(o, 4)]
+        B, H, T, D = kf.shape
+        vf = self.full[(o, 3)].view(B, T, H, D).transpose(1, 2)
+        out = torch.nn.functional.scaled_dot_product_attention(
+            q, torch.cat([k, kf], 2), torch.cat([v, vf.to(v.dtype)], 2), attn_mask=self.mask(T, q.device),
+            scale=scaling, enable_gqa=True)
+        return out.transpose(1, 2).contiguous(), None
+
+    def size(self, base, T):
+        w = min(self.recent + self.sink, T) / T
+        return base * (1 - w) + w
+
+    def remove(self):
+        self.table[self.impl] = self.orig
+
+
+def all_mlps(model):
+    return [m for m in model.modules() if all(hasattr(m, f"{t}_proj") for t in ("gate", "up", "down"))]
+
+
+def load_lora(model, path):
+    """Attach adapters saved by this script to a freshly loaded model."""
+    ck = torch.load(path, map_location="cpu")
+    layers = sorted([m for m in model.modules() if hasattr(m, "k_proj") and hasattr(m, "v_proj")
+                     and hasattr(m, "layer_idx")], key=lambda m: m.layer_idx)
+    loras = add_lora(layers, ck["targets"], ck["rank"], all_mlps(model) if ck.get("mlp") else ())
+    for k, m in loras.items():
+        m.A.data.copy_(ck["lora"][k]["A"])
+        m.B.data.copy_(ck["lora"][k]["B"])
+    print(f"loaded LoRA {path}: targets {ck['targets']} rank {ck['rank']} fmt {ck.get('fmt')}")
+    return loras
+
+
+def hidden(model, ids):
+    import kvs_eval as E
+    head, cap = model.lm_head, E._Capture()
+    model.lm_head = cap
+    try:
+        model(input_ids=ids, use_cache=False)
+    finally:
+        model.lm_head = head
+    return cap.h[0]
+
+
+def _kl(hr, hq, W):
+    lr = torch.log_softmax((hr @ W.T).float(), -1)
+    lq = torch.log_softmax((hq @ W.T).float(), -1)
+    return (lr.exp() * (lr - lq)).sum()
+
+
+def kl_loss(h_ref, h_q, W, chunk=512):
+    tot = 0.0
+    for i in range(0, h_ref.shape[0], chunk):
+        tot = tot + checkpoint(_kl, h_ref[i:i + chunk], h_q[i:i + chunk], W, use_reentrant=False)
+    return tot / h_ref.shape[0]
+
+
+def evaluate(model, kv, cfg, none_cfg, ids_list, Wf, lora_on=True):
+    import kvs_eval as E
+    out = {"kl": 0.0, "top1": 0.0, "nll_q": 0.0, "nll_r": 0.0}
+    for ids in ids_list:
+        kv.set(none_cfg)
+        LoRALinear.on = False
+        hr = E.final_hidden(model, ids)
+        LoRALinear.on = lora_on
+        kv.set(cfg)
+        hq = E.final_hidden(model, ids)
+        m = E.compare(hr, hq, Wf, ids)
+        for k in out:
+            out[k] += m[k] / len(ids_list)
+    LoRALinear.on = True
+    return out
+
+
+def fmt_row(tag, m):
+    ppl = float(torch.exp(torch.tensor(m["nll_q"])))
+    return f"{tag}: KL {m['kl']:.5f} top1 {100 * m['top1']:.2f}% PPL {ppl:.3f}"
+
+
+def selftest():
+    ok = True
+    base = torch.nn.Linear(8, 4)
+    m = LoRALinear(base, 2, 4)
+    x = torch.randn(3, 8)
+    ok &= torch.allclose(m(x), base(x))  # B = 0 at init
+    f = ste(torch.round)
+    x = torch.randn(5, requires_grad=True)
+    y = f(x)
+    y.sum().backward()
+    ok &= torch.equal(y, torch.round(x)) and torch.allclose(x.grad, torch.ones(5))
+    w = Window.__new__(Window)
+    w.recent, w.sink = 2, 1
+    m = w.mask(6, "cpu")
+    far, near = m[:, :6], m[:, 6:]
+    ok &= torch.equal((far | near).int(), torch.tril(torch.ones(6, 6, dtype=torch.int)))  # causal, every key once
+    ok &= not bool((far & near).any())
+    ok &= near[5].tolist() == [True, False, False, False, True, True] and far[5].tolist() == [False, True, True, True, False, False]
+    print("SELFTEST", "OK" if ok else "FAILED")
+    return ok
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--model")
+    ap.add_argument("--train-text", default="wikitext.txt")
+    ap.add_argument("--eval-text", default="moby.txt")
+    ap.add_argument("--fmt", default="tq4/tq3", help="K/V format(s), kvs_eval syntax: 'K/V', or per-layer a:b:c:d:e:f")
+    ap.add_argument("--targets", default="k,v", help="LoRA on these projections of the full-attention layers: q,k,v,o")
+    ap.add_argument("--rank", type=int, default=16)
+    ap.add_argument("--mlp", action="store_true", help="also LoRA gate/up/down_proj of every layer's MLP")
+    ap.add_argument("--recent", type=int, default=0, help="keep the last N tokens' K/V in bf16 (KIVI-style window)")
+    ap.add_argument("--sink", type=int, default=0, help="keep the first N tokens' K/V in bf16")
+    ap.add_argument("--steps", type=int, default=300)
+    ap.add_argument("--seq-len", type=int, default=2048)
+    ap.add_argument("--accum", type=int, default=4)
+    ap.add_argument("--lr", type=float, default=5e-4)
+    ap.add_argument("--eval-len", type=int, default=8192)
+    ap.add_argument("--eval-windows", type=int, default=2)
+    ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--save", default="qat.pt")
+    ap.add_argument("--selftest", action="store_true")
+    a = ap.parse_args()
+    if a.selftest:
+        sys.exit(0 if selftest() else 1)
+    if not a.model:
+        sys.exit("--model is required")
+
+    import kvq_eval
+    import kvs_eval as E
+    from transformers import AutoTokenizer
+    torch.manual_seed(a.seed)
+    dev = "cuda"
+    model = E.load_model(a.model, torch.bfloat16, dev)
+    for p in model.parameters():
+        p.requires_grad_(False)
+    tok = AutoTokenizer.from_pretrained(a.model)
+    read = lambda p: tok(open(p, encoding="utf-8", errors="ignore").read(), return_tensors="pt").input_ids
+    ev_all, train_ids = read(a.eval_text), read(a.train_text)
+    if ev_all.shape[1] < a.eval_len * a.eval_windows or train_ids.shape[1] < 4 * a.seq_len:
+        sys.exit("text too short")
+    ev_ids = [ev_all[:, w * a.eval_len:(w + 1) * a.eval_len].to(dev) for w in range(a.eval_windows)]
+    if a.train_text == a.eval_text:  # never train on the eval windows
+        train_ids = train_ids[:, a.eval_len * a.eval_windows:]
+
+    fmts = {k: ste(f) for k, f in kvq_eval.FORMATS.items()}
+    kv = E.KVShare(model, fmts)
+    win = Window(model, kv, fmts, a.recent, a.sink) if a.recent or a.sink else None
+    cfg, none_cfg = E.parse_config("none+" + a.fmt, kv.n), E.parse_config("none", kv.n)
+    bits = tuple([kvq_eval.BITS[f] for f in x] if isinstance(x, list) else kvq_eval.BITS[x]
+                 for x in (cfg["fmt"], cfg["fmt_v"]))
+    size = E.kv_size_fraction(cfg, kv.n, bits)
+    if win:
+        print(f"window: recent {a.recent} + sink {a.sink} tokens in bf16; KV size {100 * size:.1f}% becomes "
+              f"{100 * win.size(size, a.eval_len):.1f}% at {a.eval_len} tokens, {100 * win.size(size, 32768):.1f}% at 32768")
+        size = win.size(size, a.eval_len)
+    targets = [t.strip() for t in a.targets.split(",") if t.strip()]
+    loras = add_lora(kv.layers, targets, a.rank, all_mlps(model) if a.mlp else ())
+    params = [p for m in loras.values() for p in (m.A, m.B)]
+    print(f"fmt {a.fmt} KV size {100 * size:.1f}% | LoRA {targets} rank {a.rank} on {kv.n} attention layers"
+          f"{' + every MLP' if a.mlp else ''}, "
+          f"{sum(p.numel() for p in params) / 1e6:.2f}M params", flush=True)
+
+    Wb = model.get_output_embeddings().weight.detach()
+    Wf = Wb.float()
+    before = evaluate(model, kv, cfg, none_cfg, ev_ids, Wf, lora_on=False)
+    print(fmt_row("BEFORE (post-training quant)", before), flush=True)
+    if a.steps == 0:
+        print(f"RESULT | {a.model.rstrip('/').split('/')[-1]} | {a.fmt} r{a.recent} s{a.sink} | {100 * size:.1f}% | PTQ "
+              f"| top1 {100 * before['top1']:.2f} | KL {before['kl']:.5f}")
+        return
+
+    opt = torch.optim.AdamW(params, lr=a.lr, weight_decay=0.0)
+    sched = torch.optim.lr_scheduler.OneCycleLR(opt, a.lr, total_steps=a.steps, pct_start=0.05)
+    rng = random.Random(a.seed)
+    T = train_ids.shape[1]
+    t0 = time.time()
+    for step in range(a.steps):
+        run = 0.0
+        for _ in range(a.accum):
+            s = rng.randrange(0, T - a.seq_len)
+            ids = train_ids[:, s:s + a.seq_len].to(dev)
+            kv.set(none_cfg)
+            LoRALinear.on = False
+            with torch.no_grad():
+                hr = hidden(model, ids)
+            LoRALinear.on = True
+            kv.set(cfg)
+            loss = kl_loss(hr, hidden(model, ids), Wb) / a.accum
+            loss.backward()
+            run += loss.item()
+        torch.nn.utils.clip_grad_norm_(params, 1.0)
+        opt.step()
+        opt.zero_grad(set_to_none=True)
+        sched.step()
+        if step % 20 == 0 or step == a.steps - 1:
+            print(f"step {step + 1}/{a.steps} loss {run:.5f} {time.time() - t0:.0f}s "
+                  f"maxmem {torch.cuda.max_memory_allocated() / 2 ** 30:.1f}GB", flush=True)
+
+    torch.save({"targets": targets, "rank": a.rank, "fmt": a.fmt, "mlp": a.mlp,
+                "lora": {k: {"A": m.A.detach().cpu(), "B": m.B.detach().cpu()} for k, m in loras.items()}}, a.save)
+    after = evaluate(model, kv, cfg, none_cfg, ev_ids, Wf)
+    lora_only = evaluate(model, kv, none_cfg, none_cfg, ev_ids, Wf)
+    ref_ppl = float(torch.exp(torch.tensor(after["nll_r"])))
+    print(fmt_row("AFTER (QAT)", after))
+    print(fmt_row("LoRA only, bf16 cache", lora_only))
+    print(f"RESULT | {a.model.rstrip('/').split('/')[-1]} | {a.fmt} r{a.recent} s{a.sink} | {100 * size:.1f}% | {a.targets}{'+mlp' if a.mlp else ''} r{a.rank} "
+          f"| {a.steps}x{a.accum}x{a.seq_len} lr{a.lr} | top1 {100 * before['top1']:.2f} -> {100 * after['top1']:.2f} "
+          f"| KL {before['kl']:.5f} -> {after['kl']:.5f} | PPL ref {ref_ppl:.3f} | {a.save}")
+    kv.remove()
+
+
+if __name__ == "__main__":
+    main()

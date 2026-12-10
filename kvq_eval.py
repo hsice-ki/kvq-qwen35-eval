@@ -171,6 +171,52 @@ for _b in ("fp8", "q8_0", "q4_0", "nvfp4", "mxfp4"):
         BITS[_pre + _b] = BITS[_b]
 
 
+# TurboQuant-style "tq<b>" (arXiv 2504.19874, stage 1 only): per 256-wide head vector, store its norm (fp16),
+# rotate with a sign-randomized Hadamard matrix so every coordinate is ~N(0, 1/256), then round each coordinate
+# to a b-bit Lloyd-Max codebook for a standard normal. Bits = b + 16/256.
+def _lloyd_max_gauss(bits, iters=300):
+    x = torch.linspace(-8, 8, 160001, dtype=torch.float64)
+    p = torch.exp(-x * x / 2)
+    k = 2 ** bits
+    c = torch.linspace(-2.5, 2.5, k, dtype=torch.float64) * (1 if bits > 1 else 0.3)
+    for _ in range(iters):
+        idx = torch.bucketize(x, (c[1:] + c[:-1]) / 2)
+        num = torch.zeros(k, dtype=torch.float64).index_add_(0, idx, p * x)
+        den = torch.zeros(k, dtype=torch.float64).index_add_(0, idx, p)
+        c = num / den
+    return c.float()
+
+
+_TQ = {}
+
+
+def _tq_consts(n, bits, device):
+    key = (n, bits, device)
+    if key not in _TQ:
+        g = torch.Generator().manual_seed(1234 + n)
+        signs = (torch.randint(0, 2, (n,), generator=g) * 2 - 1).float()
+        c = _lloyd_max_gauss(bits)
+        _TQ[key] = ((_hadamard(n) * signs[:, None]).to(device), c.to(device), ((c[1:] + c[:-1]) / 2).to(device))
+    return _TQ[key]
+
+
+def fq_tq(x, bits, n=256):
+    n = min(n, x.shape[-1])
+    R, c, mids = _tq_consts(n, bits, x.device)  # rows of R: sign-flipped Hadamard, orthonormal
+    xb = _blocks(x, n)
+    r = xb.norm(dim=-1, keepdim=True).half().float()
+    safe = torch.where(r > 0, r, torch.ones_like(r))
+    u = (xb @ R) * (n ** 0.5 / safe)
+    yq = c[torch.bucketize(u, mids)] * (safe / n ** 0.5)
+    out = torch.where(r > 0, yq @ R.T, torch.zeros_like(xb))
+    return out.reshape(x.shape).to(x.dtype)
+
+
+for _bits in (2, 3, 4):
+    FORMATS[f"tq{_bits}"] = (lambda b: lambda x: fq_tq(x, b))(_bits)
+    BITS[f"tq{_bits}"] = _bits + 16 / 256
+
+
 # --------------------------------------------------------------------------- hooks
 class KVQuant:
     """Fake-quantizes K (after RoPE) and V of every full-attention layer."""
@@ -331,8 +377,8 @@ def selftest():
         errs[name] = err
         print(f"{name:8s} {err:9.4f} {str(idem):>11s} {BITS[name]:5.2f}")
         # exempt: jit* add random noise; s4h* on this 2-D test input keep the first 4 *columns* (the sink axis is
-        # tokens only for 3-D/4-D K/V), which the Hadamard then mixes, so a second pass differs
-        if not idem and name not in ("none", "nvfp4g") and not name.startswith(("s4h", "jit")):
+        # tokens only for 3-D/4-D K/V), which the Hadamard then mixes, so a second pass differs; tq* store a new norm
+        if not idem and name not in ("none", "nvfp4g") and not name.startswith(("s4h", "jit", "tq")):
             print("not idempotent:", name)
             ok = False
     zero = torch.zeros(4, 32)
@@ -349,6 +395,18 @@ def selftest():
     g = g[:16].reshape(1, 16)
     if not torch.allclose(fq_nvfp4(g), g):
         print("E2M1 grid values not preserved")
+        ok = False
+    # tq on Gaussian vectors: per-coordinate MSE must match the Lloyd-Max distortion of N(0,1)
+    # (0.1175, 0.03455, 0.00950 for 2, 3, 4 bits), and more bits must be better
+    gx = torch.randn(4096, 256)
+    for b, want in ((2, 0.1175), (3, 0.03455), (4, 0.00950)):
+        mse = float(((fq_tq(gx, b) - gx) ** 2).mean())
+        if abs(mse / want - 1) > 0.08:
+            print(f"tq{b}: MSE {mse:.5f}, expected about {want}")
+            ok = False
+    # the rotation spreads the outlier channel, so tq4 beats a plain 4-bit codebook on x
+    if not errs["tq4"] < errs["q4_0"]:
+        print("tq4 should beat q4_0 on input with an outlier channel")
         ok = False
     # bf16 in / bf16 out
     xb = x.bfloat16()

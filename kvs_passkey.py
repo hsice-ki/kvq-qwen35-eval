@@ -53,11 +53,15 @@ def main():
     ap.add_argument("--batch", type=int, default=1, help="trials per forward (right-padded); each streamed Qwen4 forward costs the same weight load")
     ap.add_argument("--decoys", type=int, default=0, help="number of 'decoy code' sentences inserted in the filler")
     ap.add_argument("--hard", action="store_true", help="state the key once, use 8 digits")
+    ap.add_argument("--lora", help="LoRA adapters from kvq_qat.py (applied to every config, including none)")
     args = ap.parse_args()
 
     from transformers import AutoTokenizer
     tok = AutoTokenizer.from_pretrained(args.model)
     model = E.load_model(args.model, torch.bfloat16, "cuda")
+    if args.lora:
+        import kvq_qat
+        kvq_qat.load_lora(model, args.lora)
     W = model.get_output_embeddings().weight.detach()
     if not args.head_bf16:
         W = W.float()
