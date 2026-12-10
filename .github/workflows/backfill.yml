@@ -1,0 +1,27 @@
+name: backfill
+
+on:
+  pull_request:
+
+jobs:
+  selftest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}  # the exact old tree, not merged with main
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      # Same versions as the gpu-server venv the results come from; CPU wheels, no model downloads.
+      - name: Install
+        run: |
+          pip install torch==2.15.0 --index-url https://download.pytorch.org/whl/cpu
+          pip install transformers==5.27.0 pyarrow
+      - name: Compile every script
+        run: python -m py_compile *.py
+      - name: Quantizer selftest
+        run: python kvq_eval.py --selftest
+      - name: Sharing/plan selftest
+        run: python kvs_eval.py --selftest
