@@ -47,12 +47,18 @@ def main():
     ap.add_argument("--head-bf16", action="store_true")
     ap.add_argument("--batch", type=int, default=1, help="sequences per forward (right-padded; needed for the streamed Qwen4)")
     ap.add_argument("--report", default="mc.md")
+    ap.add_argument("--lora", help="LoRA adapters from kvq_qat.py (applied to every config, including none)")
+    ap.add_argument("--recent", type=int, default=0, help="keep the last N tokens' K/V in bf16 (kvq_qat.Window)")
+    ap.add_argument("--sink", type=int, default=0, help="keep the first N tokens' K/V in bf16")
     ap.add_argument("--preds", help="write gold and per-config predictions (acc and acc_norm) to this json for paired tests")
     a = ap.parse_args()
 
     from transformers import AutoTokenizer
     tok = AutoTokenizer.from_pretrained(a.model)
     model = E.load_model(a.model, torch.bfloat16, "cuda")
+    if a.lora:
+        import kvq_qat
+        kvq_qat.load_lora(model, a.lora)
     W = model.get_output_embeddings().weight.detach()
     if not a.head_bf16:
         W = W.float()
@@ -60,6 +66,9 @@ def main():
     fmts = {"none": lambda x: x}
     fmts.update(kvq_eval.FORMATS)
     kv = E.KVShare(model, fmts)
+    if a.recent or a.sink:
+        import kvq_qat
+        kvq_qat.Window(model, kv, fmts, a.recent, a.sink)
     cfgs = [E.parse_config(c.strip(), kv.n) for c in a.configs.split(",")]
     sets = {}
     if a.arc:
