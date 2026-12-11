@@ -85,3 +85,28 @@ Important limits of this number:
 - Only one small model (0.8B) and two texts were tested, and 4-bit results may differ on larger models.
 - Perplexity and KL on plain English text only. No long-context retrieval or task benchmarks.
 - No real packed-KV runtime was tested, so there are no measured memory or speed numbers.
+
+## Real packed KV cache (kvrt.py, kvrt_fused.py)
+
+`kvrt.py` is a real cache for Qwen3.5 in Hugging Face transformers: the full-attention layers store K/V as packed `lm` codes (3 or 4 bit) plus one FP8 scale per block, with a bf16 sink and window. `kvrt_fused.py` is a Triton decode kernel that reads the packed codes directly, so no bf16 copy of the cache is built. Use a `*-kvsmooth-HF` model (learned scales folded in).
+
+```
+python kvrt.py --selftest && python kvrt_fused.py            # packing is bit-exact, kernel matches SDPA
+python kvrt.py --model <kvsmooth dir> --text moby.txt --fmt "lm3:lm3:lm3_16:lm4:lm4:lm3_16/lm4_64" \
+    --recent 64 --sink 4 --ctx 8192,32768,65536 --acc-ctx 8192 --decode 256 --fused
+```
+
+Measured on the RTX 3060 (MiB above the weights, bf16 cache vs packed cache with the fused kernel, `results/kvrt/`):
+
+| model, format | context | KV stored | decode peak memory | decode ms/token |
+|---|---|---|---|---|
+| 0.8B, mixed lm3/lm4 | 8192 | 96.2 -> 24.3 (-74.7%) | 124.7 -> 54.8 (-56%) | 51.7 -> 58.0 |
+| 0.8B, mixed lm3/lm4 | 32768 | 384.2 -> 94.5 (-75.4%) | 435.5 -> 123.7 (-72%) | 51.4 -> 58.4 |
+| 0.8B, mixed lm3/lm4 | 65536 | 768.2 -> 188.0 (-75.5%) | 851.5 -> 217.5 (-74.5%) | 51.3 -> 58.1 |
+| 2B, lm3_16/lm4 | 65536 | 768.2 -> 187.0 (-75.7%) | 851.5 -> 215.5 (-74.7%) | 67.6 -> 75.4 |
+
+- Quality against the bf16 cache (8192-token prefill, then 256 teacher-forced decode steps): 0.8B top-1 96.5% (fused) and 97.3% (unfused), KL 0.0014; 2B top-1 97.7% and 98.4%, KL 0.004. This is about 256 tokens, so the top-1 noise is about 1 point. It agrees with the fake-quant eval above.
+- The unfused path (dequantize, then normal attention) saves the same stored bytes but its decode peak is only 4-6% lower, because it builds a bf16 copy of the cache for each layer. The fused kernel removes that, and costs about 13% more time per token than bf16 attention.
+- Prefill is not fused: it dequantizes per chunk, and its peak is dominated by the attention score matrix, so the prefill peak only drops about 32%.
+- Window: it holds `recent` to `recent + evict` tokens (64 to 80), a little more than the eval's exact 64, because tokens are packed in chunks of 16.
+- Not done: batch size above 1, other model sizes, speed comparison against a tuned bf16 kernel (the bf16 baseline here is stock SDPA), and a llama.cpp port.

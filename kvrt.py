@@ -27,12 +27,10 @@ import kvq_eval as Q
 
 # --------------------------------------------------------------------------- packing
 def parse_spec(s):
-    """'lm3' -> (3, 32), 'lm4_64' -> (4, 64), 'none' -> None."""
-    if s == "none":
-        return None
+    """'lm3' -> (3, 32), 'lm4_64' -> (4, 64)."""
     m = re.fullmatch(r"lm([234])(?:_(\d+))?", s)
     if not m:
-        raise ValueError(f"unsupported format {s!r}; use none or lm<2|3|4>[_<block>]")
+        raise ValueError(f"unsupported format {s!r}; use lm<2|3|4>[_<block>]")
     return int(m.group(1)), int(m.group(2) or 32)
 
 
@@ -93,17 +91,60 @@ def nbytes(p):
 
 
 # --------------------------------------------------------------------------- cache layer
+GROW = 4096  # packed buffers grow in steps of this many tokens
+
+
+def _row_bytes(spec, D):
+    bits, blk = spec
+    return D * bits // 8, D // blk
+
+
 class PackedMixin:
     """Replaces the K/V storage of a full-attention cache layer. Mixed into the model's own layer class so the
-    DeltaNet states of the hybrid layer keep working."""
+    DeltaNet states of the hybrid layer keep working. Packed rows live in preallocated per-head buffers
+    [1, Hkv, cap, row bytes], which is also the layout the fused kernel reads."""
 
-    def _init_packed(self, kspec, vspec, recent, sink, evict):
-        self.kspec, self.vspec, self.recent, self.sink_n, self.evict = kspec, vspec, recent, sink, evict
+    def _init_packed(self, kspec, vspec, recent, sink, evict, fused=False):
+        self.kspec, self.vspec, self.recent, self.sink_n, self.evict, self.fused = kspec, vspec, recent, sink, evict, fused
         self.n = 0
+        self.nf = 0                   # tokens in packed storage
         self.sk = self.sv = None      # bf16 sink tokens
         self.wk = self.wv = None      # bf16 window
-        self.fk, self.fv = [], []     # packed chunks of far tokens (K, V)
+        self.kq = self.ks = self.vq = self.vs = None
+        self.cap = 0
+        self.skip = False             # the fused attention reads this layer's cache directly for the current step
         self.packed_ready = True
+
+    def _grow(self, need, k):
+        if need <= self.cap:
+            return
+        B, H, _, D = k.shape
+        cap = ((need + GROW - 1) // GROW) * GROW
+        rq, rs = _row_bytes(self.kspec, D)
+        vq, vs = _row_bytes(self.vspec, D)
+        new = [torch.empty(B, H, cap, r, dtype=torch.uint8, device=k.device) for r in (rq, rs, vq, vs)]
+        if self.cap:
+            for n_, o_ in zip(new, (self.kq, self.ks, self.vq, self.vs)):
+                n_[:, :, :self.cap] = o_
+        self.kq, self.ks, self.vq, self.vs = new
+        self.cap = cap
+
+    def _evict(self, e):
+        B, H, _, D = self.wk.shape
+        self._grow(self.nf + e, self.wk)
+        for x, spec, q, s in ((self.wk, self.kspec, self.kq, self.ks), (self.wv, self.vspec, self.vq, self.vs)):
+            p = pack(x[..., :e, :], spec)
+            q[:, :, self.nf:self.nf + e] = p["q"].view(B, H, e, -1)
+            s[:, :, self.nf:self.nf + e] = p["s"].view(B, H, e, -1)
+        self.nf += e
+        self.wk, self.wv = self.wk[..., e:, :].clone(), self.wv[..., e:, :].clone()
+
+    def far(self, q, s, spec, dtype):
+        """Dequantize the packed tokens to [1, Hkv, nf, D]."""
+        B, H, _, rq = q.shape
+        D = rq * 8 // spec[0]
+        p = {"q": q[:, :, :self.nf].contiguous().view(-1), "s": s[:, :, :self.nf].contiguous().view(-1), "shape": (B, H, self.nf, D)}
+        return unpack(p, spec, dtype)
 
     def update(self, key_states, value_states, *args, **kwargs):
         if not self.is_initialized:
@@ -119,20 +160,31 @@ class PackedMixin:
         if k.shape[-2]:
             self.wk = k.clone() if self.wk is None else torch.cat([self.wk, k], -2)
             self.wv = v.clone() if self.wv is None else torch.cat([self.wv, v], -2)
-        # attention sees: sink + dequantized far tokens + the whole bf16 window (before eviction)
-        parts_k = ([self.sk] if self.sk is not None else []) + [unpack(p, self.kspec, k.dtype) for p in self.fk]
-        parts_v = ([self.sv] if self.sv is not None else []) + [unpack(p, self.vspec, v.dtype) for p in self.fv]
+        if self.fused and key_states.shape[-2] == 1 and self.nf:
+            # decode step: the fused kernel reads the packed buffers, nothing is dequantized here
+            self.skip = True
+            return key_states, value_states
+        # attention sees: sink + dequantized packed tokens + the whole bf16 window (before eviction)
+        parts_k, parts_v = [], []
+        if self.sk is not None:
+            parts_k.append(self.sk)
+            parts_v.append(self.sv)
+        if self.nf:
+            parts_k.append(self.far(self.kq, self.ks, self.kspec, k.dtype))
+            parts_v.append(self.far(self.vq, self.vs, self.vspec, v.dtype))
         if self.wk is not None:
             parts_k.append(self.wk)
             parts_v.append(self.wv)
         out = torch.cat(parts_k, -2), torch.cat(parts_v, -2)
-        # then move the oldest window tokens into packed storage
         if self.wk is not None and self.wk.shape[-2] > self.recent + self.evict:
-            e = self.wk.shape[-2] - self.recent
-            self.fk.append(pack(self.wk[..., :e, :], self.kspec) if self.kspec else {"raw": self.wk[..., :e, :].clone()})
-            self.fv.append(pack(self.wv[..., :e, :], self.vspec) if self.vspec else {"raw": self.wv[..., :e, :].clone()})
-            self.wk, self.wv = self.wk[..., e:, :].clone(), self.wv[..., e:, :].clone()
+            self._evict(self.wk.shape[-2] - self.recent)
         return out
+
+    def after_fused(self):
+        """Called by the fused attention once it has read the cache: now move old window tokens into packed storage."""
+        self.skip = False
+        if self.wk.shape[-2] > self.recent + self.evict:
+            self._evict(self.wk.shape[-2] - self.recent)
 
     def get_seq_length(self):
         return self.n
@@ -142,12 +194,13 @@ class PackedMixin:
         for x in (self.sk, self.sv, self.wk, self.wv):
             if x is not None:
                 t += x.numel() * x.element_size()
-        for p in self.fk + self.fv:
-            t += nbytes(p) if "q" in p else p["raw"].numel() * p["raw"].element_size()
+        for x in (self.kq, self.ks, self.vq, self.vs):  # allocated size, including the unused tail of the last block
+            if x is not None:
+                t += x.numel()
         return t
 
 
-def make_cache(model, kfmts, vfmts, recent, sink, evict=16):
+def make_cache(model, kfmts, vfmts, recent, sink, evict=16, fused=False):
     """A DynamicCache whose full-attention layers store packed K/V. kfmts, vfmts: one spec string or one per
     full-attention layer."""
     from transformers import DynamicCache
@@ -162,7 +215,7 @@ def make_cache(model, kfmts, vfmts, recent, sink, evict=16):
         old = cache.layers[i]
         layer = type("Packed" + type(old).__name__, (PackedMixin, type(old)), {})()
         cache.layers[i] = layer
-        layer._init_packed(parse_spec(kf[o]), parse_spec(vf[o]), recent, sink, evict)
+        layer._init_packed(parse_spec(kf[o]), parse_spec(vf[o]), recent, sink, evict, fused)
     return cache
 
 
@@ -209,7 +262,7 @@ def selftest():
     ks, vs, k_all, v_all = [], [], torch.randn(1, 2, 60, 64), torch.randn(1, 2, 60, 64)
     pos = 0
     for c in (7, 1, 1, 20, 1, 1, 1, 28):  # prefill-like chunks and decode steps
-        nfar = sum(p["shape"][-2] for p in layer.fk)  # tokens already packed before this call
+        nfar = layer.nf  # tokens already packed before this call
         k, v = layer.update(k_all[:, :, pos:pos + c], v_all[:, :, pos:pos + c])
         pos += c
         ok &= layer.get_seq_length() == pos and k.shape[-2] == pos and v.shape[-2] == pos
@@ -218,7 +271,7 @@ def selftest():
         if nfar:
             ok &= torch.equal(k[..., 2:2 + nfar, :], Q.FORMATS["lm3"](k_all[:, :, 2:2 + nfar]))
             ok &= torch.equal(v[..., 2:2 + nfar, :], Q.FORMATS["lm4"](v_all[:, :, 2:2 + nfar]))
-    print("cache layer logic", "OK" if ok else "FAILED", f"| window held {layer.wk.shape[-2]} tokens, far chunks {len(layer.fk)}")
+    print("cache layer logic", "OK" if ok else "FAILED", f"| window held {layer.wk.shape[-2]} tokens, {layer.nf} tokens packed")
     print("SELFTEST", "OK" if ok else "FAILED")
     return ok
 
@@ -276,6 +329,7 @@ def main():
     ap.add_argument("--decode", type=int, default=128, help="teacher-forced decode steps compared against bf16")
     ap.add_argument("--chunk", type=int, default=512, help="prefill chunk for the memory run")
     ap.add_argument("--acc-chunk", type=int, default=64, help="prefill chunk for the accuracy run (<= recent)")
+    ap.add_argument("--fused", action="store_true", help="also run the fused Triton decode attention (kvrt_fused.py)")
     ap.add_argument("--selftest", action="store_true")
     a = ap.parse_args()
     if a.selftest:
@@ -298,26 +352,48 @@ def main():
     weights = torch.cuda.memory_allocated() / 2**20
     print(f"model {a.model}  weights {weights:.0f} MiB  fmt {a.fmt} r{a.recent} s{a.sink} evict {a.evict}")
 
+    mkf = lambda: make_cache(model, kfs, vfs, a.recent, a.sink, a.evict, fused=True)
+    hooks = []
+
+    def build(name):
+        if name == "fused":
+            import kvrt_fused
+            c = mkf()
+            hooks.append(kvrt_fused.Fused(model, c))
+            return c
+        return {"bf16": bf, "packed": mk}[name]()
+
+    def release():
+        while hooks:
+            hooks.pop().remove()
+
+    modes = ["bf16", "packed"] + (["fused"] if a.fused else [])
     print(f"\nAccuracy vs bf16 cache: prefill {a.acc_ctx} tokens in chunks of {a.acc_chunk}, then {a.decode} teacher-forced decode steps")
-    ref, _, _ = run_once(model, ids, a.acc_ctx, a.decode, bf(), a.acc_chunk, dev)
-    qlp, _, _ = run_once(model, ids, a.acc_ctx, a.decode, mk(), a.acc_chunk, dev)
-    m = compare(ref, qlp)
-    print(f"  top-1 agreement {m['top1']:.2f}%   KL {m['kl']:.5f}")
+    ref, _, ms_ref = run_once(model, ids, a.acc_ctx, a.decode, bf(), a.acc_chunk, dev)
+    for name in modes[1:]:
+        lp, _, ms = run_once(model, ids, a.acc_ctx, a.decode, build(name), a.acc_chunk, dev)
+        release()
+        m = compare(ref, lp)
+        print(f"  {name:7s} top-1 agreement {m['top1']:.2f}%   KL {m['kl']:.5f}   decode {ms:.1f} ms/token (bf16 {ms_ref:.1f})", flush=True)
 
     print("\nMemory (MiB above the weights; steady = after prefill, prefill peak and decode peak include temporaries)")
     print(f"{'ctx':>7s} {'cache':>8s} {'KV stored':>10s} {'steady':>8s} {'prefill pk':>10s} {'decode pk':>10s} {'decode ms/tok':>14s}")
     for T in ctxs:
         res = {}
-        for name, mkc in (("bf16", bf), ("packed", mk)):
-            c = mkc()
+        for name in modes:
+            c = build(name)
             _, mem, ms = run_once(model, ids, T, 16, c, a.chunk, dev)
-            kvb = cache_bytes(c) if name == "packed" else bf16_cache_bytes(c)
+            release()
+            kvb = cache_bytes(c) if name != "bf16" else bf16_cache_bytes(c)
             res[name] = (kvb, mem, ms)
-            print(f"{T:7d} {name:>8s} {kvb / 2**20:10.1f} {mem['steady'] / 2**20:8.1f} {mem['peak'] / 2**20:10.1f} {mem['dpeak'] / 2**20:10.1f} {ms:14.1f}", flush=True)
+            print(f"{T:7d} {name:>8s} {kvb / 2**20:10.1f} {mem['steady'] / 2**20:8.1f} {mem['peak'] / 2**20:10.1f} "
+                  f"{mem['dpeak'] / 2**20:10.1f} {ms:14.1f}", flush=True)
             del c
-        b, p = res["bf16"], res["packed"]
-        print(f"{'':7s} {'saving':>8s} {100 * (1 - p[0] / b[0]):9.1f}% {100 * (1 - p[1]['steady'] / b[1]['steady']):7.1f}% "
-              f"{100 * (1 - p[1]['peak'] / b[1]['peak']):7.1f}%")
+        b = res["bf16"]
+        for name in modes[1:]:
+            r = res[name]
+            print(f"{'':7s} {name + ' saving':>8s} {100 * (1 - r[0] / b[0]):9.1f}% {100 * (1 - r[1]['steady'] / b[1]['steady']):7.1f}% "
+                  f"{100 * (1 - r[1]['peak'] / b[1]['peak']):9.1f}% {100 * (1 - r[1]['dpeak'] / b[1]['dpeak']):9.1f}%")
 
 
 if __name__ == "__main__":
