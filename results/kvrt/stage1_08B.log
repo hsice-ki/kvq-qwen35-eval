@@ -1,0 +1,21 @@
+<frozen site>:101: RuntimeWarning: Unexpected value in sys.prefix, expected /home/gpu-server/Desktop/kvq/venv, got /home/gpu-server/Desktop/kvrt/../kvq/venv
+<frozen site>:101: RuntimeWarning: Unexpected value in sys.exec_prefix, expected /home/gpu-server/Desktop/kvq/venv, got /home/gpu-server/Desktop/kvrt/../kvq/venv
+[transformers] Token indices sequence length is longer than the specified maximum sequence length for this model (315943 > 262144). Running this sequence through the model will result in indexing errors
+/home/gpu-server/Desktop/kvq/venv/lib/python3.14/site-packages/triton/knobs.py:504: UserWarning: TRITON_DEFAULT_FP_FUSION is unset: defaulting to FP fusion ENABLED for backward compatibility in Triton 3.9. The default will change to DISABLED in Triton 3.10; set TRITON_DEFAULT_FP_FUSION=1 to keep fusion enabled or =0 to adopt the new default early and silence this warning.
+  warn_once(FP_FUSION_DEFAULT_WARNING)
+model /home/gpu-server/Desktop/models/Qwen3.5-0.8B-kvsmooth-HF  weights 1459 MiB  fmt lm3:lm3:lm3_16:lm4:lm4:lm3_16/lm4_64 r64 s4 evict 16
+
+Accuracy vs bf16 cache: prefill 8192 tokens in chunks of 64, then 256 teacher-forced decode steps
+  top-1 agreement 97.27%   KL 0.00144
+
+Memory (MiB above the weights; steady = after prefill, prefill peak and decode peak include temporaries)
+    ctx    cache  KV stored   steady prefill pk  decode pk  decode ms/tok
+   8192     bf16       96.2    115.3      205.5      124.7           52.8
+   8192   packed       24.2     43.3      149.4       75.4          121.4
+          saving      74.9%    62.4%    27.3%
+  32768     bf16      384.2    403.3      720.5      435.5           52.9
+  32768   packed       94.3    113.4      494.6      241.5          323.5
+          saving      75.5%    71.9%    31.4%
+  65536     bf16      768.2    787.3     1408.5      851.5           53.5
+  65536   packed      187.8    206.9      956.1      463.0          597.0
+          saving      75.6%    73.7%    32.1%
