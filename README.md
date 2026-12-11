@@ -100,13 +100,14 @@ Measured on the RTX 3060 (MiB above the weights, bf16 cache vs packed cache with
 
 | model, format | context | KV stored | decode peak memory | decode ms/token |
 |---|---|---|---|---|
-| 0.8B, mixed lm3/lm4 | 8192 | 96.2 -> 24.3 (-74.7%) | 124.7 -> 54.8 (-56%) | 51.7 -> 58.0 |
-| 0.8B, mixed lm3/lm4 | 32768 | 384.2 -> 94.5 (-75.4%) | 435.5 -> 123.7 (-72%) | 51.4 -> 58.4 |
-| 0.8B, mixed lm3/lm4 | 65536 | 768.2 -> 188.0 (-75.5%) | 851.5 -> 217.5 (-74.5%) | 51.3 -> 58.1 |
-| 2B, lm3_16/lm4 | 65536 | 768.2 -> 187.0 (-75.7%) | 851.5 -> 215.5 (-74.7%) | 67.6 -> 75.4 |
+| 0.8B, mixed lm3/lm4 | 8192 | 96.2 -> 24.4 (-74.7%) | 124.7 -> 54.9 (-56%) | 51.2 -> 53.0 |
+| 0.8B, mixed lm3/lm4 | 32768 | 384.2 -> 94.5 (-75.4%) | 435.5 -> 123.7 (-72%) | 51.6 -> 53.3 |
+| 0.8B, mixed lm3/lm4 | 65536 | 768.2 -> 188.0 (-75.5%) | 851.5 -> 217.5 (-74.5%) | 51.7 -> 53.8 |
+| 2B, lm3_16/lm4 | 65536 | 768.2 -> 187.0 (-75.7%) | 851.5 -> 215.6 (-74.7%) | 52.3 -> 53.3 |
 
-- Quality against the bf16 cache (8192-token prefill, then 256 teacher-forced decode steps): 0.8B top-1 96.5% (fused) and 97.3% (unfused), KL 0.0014; 2B top-1 97.7% and 98.4%, KL 0.004. This is about 256 tokens, so the top-1 noise is about 1 point. It agrees with the fake-quant eval above.
-- The unfused path (dequantize, then normal attention) saves the same stored bytes but its decode peak is only 4-6% lower, because it builds a bf16 copy of the cache for each layer. The fused kernel removes that, and costs about 13% more time per token than bf16 attention.
+- Quality against the bf16 cache (8192-token prefill, then 256 teacher-forced decode steps): 0.8B top-1 98.1% (fused) and 97.3% (unfused), KL 0.0015; 2B top-1 99.2% and 98.4%, KL 0.004. This is about 256 tokens, so the top-1 noise is about 1 point. It agrees with the fake-quant eval above.
+- The unfused path (dequantize, then normal attention) saves the same stored bytes but its decode peak is only 4-6% lower, because it builds a bf16 copy of the cache for each layer. The fused kernel removes that, and costs 2-4% more time per token than stock bf16 attention (0.8B, 200 timed steps after warm-up).
+- Decode is launch-bound (a 0.8B step is about 4400 small kernels and the GPU is idle about half the time), so the cost of a decode path is its kernel count, not its GPU time. The fused path is three launches per layer (packed part, bf16 part, merge) plus two buffer writes; an earlier version used about 90 small torch ops per layer and was 14% slower.
 - Prefill is not fused: it dequantizes per chunk, and its peak is dominated by the attention score matrix, so the prefill peak only drops about 32%.
 - Window: it holds `recent` to `recent + evict` tokens (64 to 80), a little more than the eval's exact 64, because tokens are packed in chunks of 16.
 - Not done: batch size above 1, other model sizes, speed comparison against a tuned bf16 kernel (the bf16 baseline here is stock SDPA), and a llama.cpp port.

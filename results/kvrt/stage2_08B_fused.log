@@ -6,23 +6,23 @@
 model /home/gpu-server/Desktop/models/Qwen3.5-0.8B-kvsmooth-HF  weights 1459 MiB  fmt lm3:lm3:lm3_16:lm4:lm4:lm3_16/lm4_64 r64 s4 evict 16
 
 Accuracy vs bf16 cache: prefill 8192 tokens in chunks of 64, then 256 teacher-forced decode steps
-  packed  top-1 agreement 97.27%   KL 0.00144   decode 73.9 ms/token (bf16 65.8)
-  fused   top-1 agreement 96.48%   KL 0.00143   decode 89.2 ms/token (bf16 65.8)
+  packed  top-1 agreement 97.27%   KL 0.00144   decode 74.0 ms/token (bf16 51.8)
+  fused   top-1 agreement 98.05%   KL 0.00147   decode 66.8 ms/token (bf16 51.8)
 
 Memory (MiB above the weights; steady = after prefill, prefill peak and decode peak include temporaries)
     ctx    cache  KV stored   steady prefill pk  decode pk  decode ms/tok
-   8192     bf16       96.2    115.3      205.5      124.7           51.7
-   8192   packed       24.3     45.5      151.6      119.8           57.4
-   8192    fused       24.3     45.5      151.6       54.8           58.0
-        packed saving      74.7%    60.5%      26.2%       3.9%
-        fused saving      74.7%    60.5%      26.2%      56.0%
-  32768     bf16      384.2    403.3      720.5      435.5           51.4
-  32768   packed       94.5    114.4      495.5      411.8           64.7
-  32768    fused       94.5    114.4      495.5      123.7           58.4
+   8192     bf16       96.2    115.3      205.5      124.7           65.1
+   8192   packed       24.4     45.7      151.8      119.8           72.9
+   8192    fused       24.4     45.7      151.8       54.9           65.8
+        packed saving      74.7%    60.4%      26.1%       3.9%
+        fused saving      74.7%    60.4%      26.1%      56.0%
+  32768     bf16      384.2    403.3      720.5      435.5           64.9
+  32768   packed       94.5    114.6      495.7      411.8           79.8
+  32768    fused       94.5    114.6      495.7      123.7           66.0
         packed saving      75.4%    71.6%      31.2%       5.4%
         fused saving      75.4%    71.6%      31.2%      71.6%
-  65536     bf16      768.2    787.3     1408.5      851.5           51.3
-  65536   packed      188.0    208.1      957.3      802.5          106.8
-  65536    fused      188.0    208.1      957.3      217.5           58.1
-        packed saving      75.5%    73.6%      32.0%       5.8%
-        fused saving      75.5%    73.6%      32.0%      74.5%
+  65536     bf16      768.2    787.3     1408.5      851.5           64.6
+  65536   packed      188.0    208.3      957.5      802.5          112.0
+  65536    fused      188.0    208.3      957.5      217.5           66.4
+        packed saving      75.5%    73.5%      32.0%       5.8%
+        fused saving      75.5%    73.5%      32.0%      74.5%

@@ -38,7 +38,7 @@ def _dq(bq, bs, t, d, tm, cb, ROWQ: tl.constexpr, ROWS: tl.constexpr, BITS: tl.c
 
 
 @triton.jit
-def _far_attn(Q, KQ, KS, VQ, VS, CBK, CBV, PO, PM, PL, nf, cap, scale,
+def _far_attn(Q, KQ, KS, VQ, VS, CBK, CBV, PO, PM, PL, nf, cap, nslots, scale,
               G: tl.constexpr, D: tl.constexpr, KBITS: tl.constexpr, KBLK: tl.constexpr,
               VBITS: tl.constexpr, VBLK: tl.constexpr, BT: tl.constexpr, GP: tl.constexpr):
     h = tl.program_id(0)
@@ -74,10 +74,61 @@ def _far_attn(Q, KQ, KS, VQ, VS, CBK, CBV, PO, PM, PL, nf, cap, scale,
         v = _dq(vq, vs, t, d, tm, CBV, ROWVQ, ROWVS, VBITS, VBLK).to(tl.bfloat16)
         acc = acc * alpha[:, None] + tl.dot(p.to(tl.bfloat16), v)
         m_i = m_new
-    o = (h * nsplit + sp) * GP
+    o = (h * nslots + sp) * GP
     tl.store(PO + (o + g[:, None]) * D + d[None, :], acc)
     tl.store(PM + o + g, m_i)
     tl.store(PL + o + g, l_i)
+
+
+@triton.jit
+def _win_attn(Q, BK, BV, PO, PM, PL, nb, bcap, slot, nslots, scale,
+              G: tl.constexpr, D: tl.constexpr, BT: tl.constexpr, GP: tl.constexpr):
+    """Attention over the bf16 buffer (sink + window); writes its partial result into slot `slot`."""
+    h = tl.program_id(0)
+    d = tl.arange(0, D)
+    g = tl.arange(0, GP)
+    q = tl.load(Q + (h * G + g[:, None]) * D + d[None, :], mask=g[:, None] < G, other=0.0)
+    m_i = tl.full([GP], float("-inf"), tl.float32)
+    l_i = tl.zeros([GP], tl.float32)
+    acc = tl.zeros([GP, D], tl.float32)
+    for start in range(0, nb, BT):
+        t = start + tl.arange(0, BT)
+        tm = t < nb
+        off = (h * bcap + t[:, None]) * D + d[None, :]
+        k = tl.load(BK + off, mask=tm[:, None], other=0.0)
+        s = tl.dot(q, tl.trans(k)) * scale
+        s = tl.where(tm[None, :], s, float("-inf"))
+        m_new = tl.maximum(m_i, tl.max(s, 1))
+        p = tl.exp(s - m_new[:, None])
+        alpha = tl.exp(m_i - m_new)
+        l_i = l_i * alpha + tl.sum(p, 1)
+        v = tl.load(BV + off, mask=tm[:, None], other=0.0)
+        acc = acc * alpha[:, None] + tl.dot(p.to(tl.bfloat16), v)
+        m_i = m_new
+    o = (h * nslots + slot) * GP
+    tl.store(PO + (o + g[:, None]) * D + d[None, :], acc)
+    tl.store(PM + o + g, m_i)
+    tl.store(PL + o + g, l_i)
+
+
+@triton.jit
+def _merge(PO, PM, PL, OUT, nslots, G: tl.constexpr, D: tl.constexpr, GP: tl.constexpr):
+    """Combine the partial results of all slots with log-sum-exp rescaling."""
+    h = tl.program_id(0)
+    d = tl.arange(0, D)
+    g = tl.arange(0, GP)
+    M = tl.full([GP], float("-inf"), tl.float32)
+    for s in range(nslots):
+        M = tl.maximum(M, tl.load(PM + (h * nslots + s) * GP + g))
+    num = tl.zeros([GP, D], tl.float32)
+    den = tl.zeros([GP], tl.float32)
+    for s in range(nslots):
+        o = (h * nslots + s) * GP
+        w = tl.exp(tl.load(PM + o + g) - M)
+        num += w[:, None] * tl.load(PO + (o + g[:, None]) * D + d[None, :])
+        den += w * tl.load(PL + o + g)
+    out = num / den[:, None]
+    tl.store(OUT + (h * G + g[:, None]) * D + d[None, :], out.to(tl.bfloat16), mask=g[:, None] < G)
 
 
 _CB = {}
@@ -90,36 +141,31 @@ def _cb(bits, dev):
 
 
 def fused_decode(q, layer, scale):
-    """q [1, Hq, 1, D] -> attention output [1, 1, Hq, D] over sink + packed + window of `layer`."""
+    """q [1, Hq, 1, D] -> attention output [1, 1, Hq, D] over sink + packed + window of `layer`.
+    Three kernel launches: packed part, bf16 part, merge."""
     _, Hq, _, D = q.shape
-    H = layer.wk.shape[1]
+    H = layer.bk.shape[1]
     G = Hq // H
     assert G <= GP and q.shape[0] == 1
-    qf = q.reshape(H, G, D)
-    # bf16 part: sink + window
-    kw = torch.cat([layer.sk, layer.wk], -2)[0] if layer.sk is not None else layer.wk[0]
-    vw = torch.cat([layer.sv, layer.wv], -2)[0] if layer.sv is not None else layer.wv[0]
-    s = torch.einsum("hgd,hnd->hgn", qf.float(), kw.float()) * scale
-    m_w = s.amax(-1)
-    p = torch.exp(s - m_w[..., None])
-    acc_w = torch.einsum("hgn,hnd->hgd", p, vw.float())
-    parts = [(acc_w[:, None], m_w[:, None], p.sum(-1)[:, None])]  # [H, splits=1, G, ...]
-    nf = layer.nf
+    nf, nb = layer.nf, layer.sn + layer.wn
+    nsplit = max(1, min(64, nf // 512)) if nf else 0
+    nslots = nsplit + 1
+    dev = q.device
+    po = torch.empty(H * nslots * GP, D, device=dev, dtype=torch.float32)
+    pm = torch.empty(H * nslots * GP, device=dev, dtype=torch.float32)
+    pl = torch.empty_like(pm)
+    qf = q if q.is_contiguous() else q.contiguous()
     if nf:
-        nsplit = max(1, min(64, nf // 512))
-        po = torch.empty(H, nsplit, GP, D, device=q.device, dtype=torch.float32)
-        pm = torch.empty(H, nsplit, GP, device=q.device, dtype=torch.float32)
-        pl = torch.empty(H, nsplit, GP, device=q.device, dtype=torch.float32)
         kb, kblk = layer.kspec
         vb, vblk = layer.vspec
-        _far_attn[(H, nsplit)](qf.contiguous(), layer.kq, layer.ks, layer.vq, layer.vs, _cb(kb, q.device), _cb(vb, q.device),
-                               po, pm, pl, nf, layer.cap, scale, G=G, D=D, KBITS=kb, KBLK=kblk, VBITS=vb, VBLK=vblk,
-                               BT=BT, GP=GP, num_warps=4)
-        parts.append((po[:, :, :G], pm[:, :, :G], pl[:, :, :G]))
-    M = torch.cat([m for _, m, _ in parts], 1).amax(1)                    # [H, G]
-    num = sum((a * torch.exp(m - M[:, None])[..., None]).sum(1) for a, m, _ in parts)
-    den = sum((l * torch.exp(m - M[:, None])).sum(1) for _, m, l in parts)
-    return (num / den[..., None]).reshape(1, 1, Hq, D).to(q.dtype)
+        _far_attn[(H, nsplit)](qf, layer.kq, layer.ks, layer.vq, layer.vs, _cb(kb, dev), _cb(vb, dev),
+                               po, pm, pl, nf, layer.cap, nslots, scale, G=G, D=D, KBITS=kb, KBLK=kblk,
+                               VBITS=vb, VBLK=vblk, BT=BT, GP=GP, num_warps=4)
+    _win_attn[(H,)](qf, layer.bk, layer.bv, po, pm, pl, nb, layer.bk.shape[2], nsplit, nslots, scale,
+                    G=G, D=D, BT=BT, GP=GP, num_warps=4)
+    out = torch.empty(1, 1, Hq, D, device=dev, dtype=q.dtype)
+    _merge[(H,)](po, pm, pl, out, nslots, G=G, D=D, GP=GP, num_warps=4)
+    return out
 
 
 # --------------------------------------------------------------------------- hook into transformers attention

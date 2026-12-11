@@ -101,15 +101,17 @@ def _row_bytes(spec, D):
 
 class PackedMixin:
     """Replaces the K/V storage of a full-attention cache layer. Mixed into the model's own layer class so the
-    DeltaNet states of the hybrid layer keep working. Packed rows live in preallocated per-head buffers
-    [1, Hkv, cap, row bytes], which is also the layout the fused kernel reads."""
+    DeltaNet states of the hybrid layer keep working.
+
+    Packed rows live in preallocated per-head buffers [1, Hkv, cap, row bytes], the layout the fused kernel reads.
+    The bf16 part is one buffer [sink | window]: sn sink tokens (kept for good) followed by wn recent tokens."""
 
     def _init_packed(self, kspec, vspec, recent, sink, evict, fused=False):
         self.kspec, self.vspec, self.recent, self.sink_n, self.evict, self.fused = kspec, vspec, recent, sink, evict, fused
         self.n = 0
         self.nf = 0                   # tokens in packed storage
-        self.sk = self.sv = None      # bf16 sink tokens
-        self.wk = self.wv = None      # bf16 window
+        self.sn = self.wn = 0         # sink and window tokens in the bf16 buffer
+        self.bk = self.bv = None      # bf16 buffer [1, H, bcap, D]
         self.kq = self.ks = self.vq = self.vs = None
         self.cap = 0
         self.skip = False             # the fused attention reads this layer's cache directly for the current step
@@ -129,15 +131,39 @@ class PackedMixin:
         self.kq, self.ks, self.vq, self.vs = new
         self.cap = cap
 
+    def _append(self, k, v):
+        c = k.shape[-2]
+        nb = self.sn + self.wn
+        if self.bk is None or nb + c > self.bk.shape[-2]:
+            B, H, _, D = k.shape
+            bcap = max(nb + c, self.sink_n + self.recent + self.evict + c)
+            nk = torch.empty(B, H, bcap, D, dtype=k.dtype, device=k.device)
+            nv = torch.empty_like(nk)
+            if nb:
+                nk[:, :, :nb], nv[:, :, :nb] = self.bk[:, :, :nb], self.bv[:, :, :nb]
+            self.bk, self.bv = nk, nv
+        self.bk[:, :, nb:nb + c] = k
+        self.bv[:, :, nb:nb + c] = v
+        s = min(self.sink_n - self.sn, c) if self.n < self.sink_n else 0
+        self.sn += s
+        self.wn += c - s
+        self.n += c
+
     def _evict(self, e):
-        B, H, _, D = self.wk.shape
-        self._grow(self.nf + e, self.wk)
-        for x, spec, q, s in ((self.wk, self.kspec, self.kq, self.ks), (self.wv, self.vspec, self.vq, self.vs)):
-            p = pack(x[..., :e, :], spec)
+        B, H, _, D = self.bk.shape
+        self._grow(self.nf + e, self.bk)
+        lo = self.sn
+        for buf, spec, q, s in ((self.bk, self.kspec, self.kq, self.ks), (self.bv, self.vspec, self.vq, self.vs)):
+            p = pack(buf[:, :, lo:lo + e], spec)
             q[:, :, self.nf:self.nf + e] = p["q"].view(B, H, e, -1)
             s[:, :, self.nf:self.nf + e] = p["s"].view(B, H, e, -1)
+            tail = buf[:, :, lo + e:lo + self.wn].clone()
+            buf[:, :, lo:lo + self.wn - e] = tail
         self.nf += e
-        self.wk, self.wv = self.wk[..., e:, :].clone(), self.wv[..., e:, :].clone()
+        self.wn -= e
+        goal = self.sink_n + self.recent + self.evict + 1  # all a decode step needs; a big prefill chunk left more
+        if self.bk.shape[-2] > goal + 32:
+            self.bk, self.bv = self.bk[:, :, :goal].clone(), self.bv[:, :, :goal].clone()
 
     def far(self, q, s, spec, dtype):
         """Dequantize the packed tokens to [1, Hkv, nf, D]."""
@@ -149,54 +175,38 @@ class PackedMixin:
     def update(self, key_states, value_states, *args, **kwargs):
         if not self.is_initialized:
             self.lazy_initialization(key_states, value_states)
-        k, v = key_states, value_states
-        if self.n < self.sink_n:  # the first `sink` tokens stay in bf16 for good
-            t = min(self.sink_n - self.n, k.shape[-2])
-            self.sk = k[..., :t, :].clone() if self.sk is None else torch.cat([self.sk, k[..., :t, :]], -2)
-            self.sv = v[..., :t, :].clone() if self.sv is None else torch.cat([self.sv, v[..., :t, :]], -2)
-            k, v = k[..., t:, :], v[..., t:, :]
-            self.n += t
-        self.n += k.shape[-2]
-        if k.shape[-2]:
-            self.wk = k.clone() if self.wk is None else torch.cat([self.wk, k], -2)
-            self.wv = v.clone() if self.wv is None else torch.cat([self.wv, v], -2)
+        self._append(key_states, value_states)
         if self.fused and key_states.shape[-2] == 1 and self.nf:
             # decode step: the fused kernel reads the packed buffers, nothing is dequantized here
             self.skip = True
             return key_states, value_states
         # attention sees: sink + dequantized packed tokens + the whole bf16 window (before eviction)
-        parts_k, parts_v = [], []
-        if self.sk is not None:
-            parts_k.append(self.sk)
-            parts_v.append(self.sv)
+        sn, wn, dt = self.sn, self.wn, key_states.dtype
+        parts_k, parts_v = [self.bk[:, :, :sn]], [self.bv[:, :, :sn]]
         if self.nf:
-            parts_k.append(self.far(self.kq, self.ks, self.kspec, k.dtype))
-            parts_v.append(self.far(self.vq, self.vs, self.vspec, v.dtype))
-        if self.wk is not None:
-            parts_k.append(self.wk)
-            parts_v.append(self.wv)
+            parts_k.append(self.far(self.kq, self.ks, self.kspec, dt))
+            parts_v.append(self.far(self.vq, self.vs, self.vspec, dt))
+        parts_k.append(self.bk[:, :, sn:sn + wn])
+        parts_v.append(self.bv[:, :, sn:sn + wn])
         out = torch.cat(parts_k, -2), torch.cat(parts_v, -2)
-        if self.wk is not None and self.wk.shape[-2] > self.recent + self.evict:
-            self._evict(self.wk.shape[-2] - self.recent)
+        if wn > self.recent + self.evict:
+            self._evict(wn - self.recent)
         return out
 
     def after_fused(self):
         """Called by the fused attention once it has read the cache: now move old window tokens into packed storage."""
         self.skip = False
-        if self.wk.shape[-2] > self.recent + self.evict:
-            self._evict(self.wk.shape[-2] - self.recent)
+        if self.wn > self.recent + self.evict:
+            self._evict(self.wn - self.recent)
 
     def get_seq_length(self):
         return self.n
 
     def kv_bytes(self):
         t = 0
-        for x in (self.sk, self.sv, self.wk, self.wv):
+        for x in (self.bk, self.bv, self.kq, self.ks, self.vq, self.vs):  # allocated size, including unused tails
             if x is not None:
                 t += x.numel() * x.element_size()
-        for x in (self.kq, self.ks, self.vq, self.vs):  # allocated size, including the unused tail of the last block
-            if x is not None:
-                t += x.numel()
         return t
 
 
@@ -271,7 +281,7 @@ def selftest():
         if nfar:
             ok &= torch.equal(k[..., 2:2 + nfar, :], Q.FORMATS["lm3"](k_all[:, :, 2:2 + nfar]))
             ok &= torch.equal(v[..., 2:2 + nfar, :], Q.FORMATS["lm4"](v_all[:, :, 2:2 + nfar]))
-    print("cache layer logic", "OK" if ok else "FAILED", f"| window held {layer.wk.shape[-2]} tokens, {layer.nf} tokens packed")
+    print("cache layer logic", "OK" if ok else "FAILED", f"| window held {layer.wn} tokens, {layer.nf} tokens packed")
     print("SELFTEST", "OK" if ok else "FAILED")
     return ok
 
