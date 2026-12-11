@@ -50,12 +50,13 @@ def main():
     ap.add_argument("--lora", help="LoRA adapters from kvq_qat.py (applied to every config, including none)")
     ap.add_argument("--recent", type=int, default=0, help="keep the last N tokens' K/V in bf16 (kvq_qat.Window)")
     ap.add_argument("--sink", type=int, default=0, help="keep the first N tokens' K/V in bf16")
+    ap.add_argument("--dtype", default="bfloat16", choices=["bfloat16", "float32"], help="float32: check whether two code paths give identical answers (#84)")
     ap.add_argument("--preds", help="write gold and per-config predictions (acc and acc_norm) to this json for paired tests")
     a = ap.parse_args()
 
     from transformers import AutoTokenizer
     tok = AutoTokenizer.from_pretrained(a.model)
-    model = E.load_model(a.model, torch.bfloat16, "cuda")
+    model = E.load_model(a.model, getattr(torch, a.dtype), "cuda")
     if a.lora:
         import kvq_qat
         kvq_qat.load_lora(model, a.lora)
