@@ -234,6 +234,9 @@ for _bits in (2, 3, 4):
         _n = f"lm{_bits}" + ("" if _blk == 32 else f"_{_blk}")
         FORMATS[_n] = (lambda b, k: lambda x: fq_lm(x, b, k))(_bits, _blk)
         BITS[_n] = _bits + 8 / _blk
+        if _blk == 32:  # "hlm<b>": Hadamard-rotate the 256-wide head vector first, then lm (#83: rotation + per-32 scales)
+            FORMATS["h" + _n] = _variant(FORMATS[_n], True, 0)
+            BITS["h" + _n] = BITS[_n]
 
 
 # --------------------------------------------------------------------------- hooks
@@ -397,8 +400,8 @@ def selftest():
         print(f"{name:8s} {err:9.4f} {str(idem):>11s} {BITS[name]:5.2f}")
         # exempt: jit* add random noise; s4h* on this 2-D test input keep the first 4 *columns* (the sink axis is
         # tokens only for 3-D/4-D K/V), which the Hadamard then mixes, so a second pass differs; tq*/lm* store a new
-        # norm / fp8 scale on the second pass
-        if not idem and name not in ("none", "nvfp4g") and not name.startswith(("s4h", "jit", "tq", "lm")):
+        # norm / fp8 scale on the second pass (hlm*: after the rotation)
+        if not idem and name not in ("none", "nvfp4g") and not name.startswith(("s4h", "jit", "tq", "lm", "hlm")):
             print("not idempotent:", name)
             ok = False
     zero = torch.zeros(4, 256)  # one head: every block size (16, 32, 64, 256) divides it
