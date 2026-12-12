@@ -68,6 +68,79 @@ class LoRALinear(torch.nn.Module):
         return self.base(x) + ((x.float() @ self.A.T) @ self.B.T * self.scale).to(x.dtype)
 
 
+REUSE_PREFIX = True  # run the leading frozen decoder layers once per batch and reuse them for the student pass
+
+
+class _Skip(torch.nn.Module):
+    """Stands in for a skipped decoder layer: passes the hidden state through, or returns the cached one."""
+
+    def __init__(self, out=None):
+        super().__init__()
+        self.out = out
+
+    def forward(self, hidden_states, *a, **k):
+        return hidden_states if self.out is None else self.out
+
+
+def decoder_layers(model):
+    for m in model.modules():
+        if isinstance(m, torch.nn.ModuleList) and len(m) > 1 and all(hasattr(x, "mlp") for x in m):
+            return m
+    return None
+
+
+def prefix_len(model, kv, cfg, src_mods, mlp_lora_layers=()):
+    """Number of leading decoder layers that compute the same thing in the teacher and the student pass.
+    Stops before the first layer that is shared, quantized, LoRA-wrapped or used as a sharing source
+    (the source layer must run in the student pass so its K/V reach the shared layer). 0 = no reuse.
+    Not used for Qwen4 models."""
+    c = model.config
+    types = " ".join(str(getattr(x, "model_type", "")) for x in (c, getattr(c, "text_config", None)) if x is not None)
+    layers = decoder_layers(model)
+    if not REUSE_PREFIX or "qwen4" in types or layers is None:
+        return 0
+    pos = {}
+    for i, layer in enumerate(layers):
+        for m in layer.modules():
+            pos.setdefault(id(m), i)
+    fk, fv = cfg["fmt"], cfg["fmt_v"]
+    first = len(layers)
+    for o in range(kv.n):
+        quant = any((f[o] if isinstance(f, list) else f) != "none" for f in (fk, fv))
+        if quant or cfg["src_k"][o] != o or cfg["src_v"][o] != o:
+            for x in (o, cfg["src_k"][o], cfg["src_v"][o]):
+                first = min(first, pos[id(kv.layers[x])])
+    for m in list(src_mods) + list(mlp_lora_layers):
+        first = min(first, pos[id(m)])
+    return first
+
+
+def teacher_hidden(model, ids, layers, n_pre):
+    """Teacher pass; also returns the hidden state entering decoder layer n_pre (None if n_pre is 0)."""
+    box = {}
+    hd = layers[n_pre].register_forward_pre_hook(lambda m, args: box.setdefault("h", args[0])) if n_pre else None
+    try:
+        h = hidden(model, ids)
+    finally:
+        if hd:
+            hd.remove()
+    return h, box.get("h")
+
+
+def student_hidden(model, ids, layers, n_pre, h_pre):
+    """Student pass that skips the first n_pre decoder layers, starting from the teacher's hidden state."""
+    if not n_pre:
+        return hidden(model, ids)
+    saved = [layers[i] for i in range(n_pre)]
+    for i in range(n_pre):
+        layers[i] = _Skip(h_pre if i == n_pre - 1 else None)
+    try:
+        return hidden(model, ids)
+    finally:
+        for i, m in enumerate(saved):
+            layers[i] = m
+
+
 def hidden(model, ids):  # like kvs_eval.final_hidden but with autograd
     head, cap = model.lm_head, ke._Capture()
     model.lm_head = cap
@@ -203,6 +276,9 @@ def main():
             m.load_state_dict(ck["lora"][k], strict=False)
         for i, m in enumerate(src_mods):
             m.A.data.copy_(ck["src_lora"][i]["A"]); m.B.data.copy_(ck["src_lora"][i]["B"])
+    layers = decoder_layers(model)
+    n_pre = prefix_len(model, kv, cfg, src_mods, [m for k, ml in lora.items() if k.startswith("m") for m in ml])
+    print(f"reusing the first {n_pre} of {len(layers) if layers is not None else '?'} decoder layers from the teacher pass", flush=True)
     opt = torch.optim.AdamW(params, lr=a.lr, weight_decay=0.0) if params else None
     sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, a.steps) if opt else None
     Wb = model.get_output_embeddings().weight.detach()
@@ -229,10 +305,10 @@ def main():
             kv.set(none_cfg)
             LoRALinear.on = False
             with torch.no_grad():
-                hr = hidden(model, ids)
+                hr, h_pre = teacher_hidden(model, ids, layers, n_pre)
             LoRALinear.on = True
             kv.set(cfg)
-            loss = kl_loss(hr, hidden(model, ids), Wb) / a.accum
+            loss = kl_loss(hr, student_hidden(model, ids, layers, n_pre, h_pre), Wb) / a.accum
             loss.backward()
             run += loss.item()
         torch.nn.utils.clip_grad_norm_(params, 1.0)
