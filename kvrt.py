@@ -210,8 +210,7 @@ class PackedMixin:
             self.lazy_initialization(key_states, value_states)
         self._append(key_states, value_states)
         if self.fused and (key_states.shape[-2] > 1 or self.nf):
-            # the fused kernels (decode: kvrt_fused.fused_decode, prefill chunks: fused_prefill) read the packed
-            # buffers and the bf16 buffer directly, nothing is dequantized or concatenated here
+            # the fused kernels read the packed and bf16 buffers themselves: no dequantized or concatenated copy
             self.skip = True
             return key_states, value_states
         # attention sees: sink + dequantized packed tokens + the whole bf16 window (before eviction)

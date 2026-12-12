@@ -1,8 +1,9 @@
-"""Fused decode attention over the packed lm cache of kvrt.py (Triton).
+"""Fused attention over the packed cache of kvrt.py (Triton), batch size 1, causal.
 
-One query token per sequence. The packed far tokens are read as codes and scales and dequantized in registers,
-so no bf16 copy of the cache is ever built. The small bf16 part (sink + window) is attended with torch and merged
-with the packed part through the usual log-sum-exp rescaling.
+Decode (one query token): split-K over the packed tokens, the bf16 sink + window, then a log-sum-exp merge.
+Prefill chunks: one kernel per layer, a tile of query rows against the packed tokens and then the bf16 buffer.
+Packed codes and scales are dequantized in registers, so no bf16 copy of the cache (and no K/V expanded to the
+q heads) is ever built.
 """
 import torch
 import triton
@@ -158,7 +159,7 @@ def _prefill_attn(Q, KQ, KS, VQ, VS, CBK, CBV, BK, BV, OUT, nf, cap, nb, bcap, s
                   BM: tl.constexpr, BT: tl.constexpr):
     """A chunk of C query tokens (rows g*C + c of kv head h) against all packed tokens, then the bf16 buffer
     [sink | window], which ends with the chunk itself. Causal by absolute position (n tokens in total; query c
-    sits at n - C + c): sink token t is at t, window token w at n - wn + w. One pass with online softmax; nothing is expanded to the q heads or dequantized to memory."""
+    sits at n - C + c): sink token t is at t, window token w at n - wn + w. One pass with online softmax."""
     h = tl.program_id(0)
     r = tl.program_id(1) * BM + tl.arange(0, BM)
     rm = r < G * C
@@ -223,7 +224,7 @@ def fused_prefill(q, layer, scale, BM=32, BT=16):
     _, Hq, C, D = q.shape
     H = layer.bk.shape[1]
     G = Hq // H
-    assert q.shape[0] == 1 and layer.sn + layer.wn >= C
+    assert q.shape[0] == 1
     qf = q.contiguous()
     out = torch.empty(1, C, Hq, D, device=q.device, dtype=q.dtype)
     kb, kblk, kasym = layer.kspec
@@ -279,7 +280,8 @@ def fused_decode(q, layer, scale):
 
 # --------------------------------------------------------------------------- hook into transformers attention
 class Fused:
-    """Routes decode steps (one query token) of packed layers to the fused kernel; everything else is unchanged."""
+    """Routes attention of packed layers to the fused kernels (decode steps and prefill chunks). The model's
+    attention_mask is not used: valid for batch size 1 with plain causal attention only."""
 
     def __init__(self, model, cache):
         from transformers.modeling_utils import ALL_ATTENTION_FUNCTIONS
@@ -342,7 +344,6 @@ def test():
             layer = type("P", (kvrt.PackedMixin, L), {})()
             layer._init_packed(kvrt.parse_spec(kf), kvrt.parse_spec(vf), 64, 4, 16, fused)
             layers.append(layer)
-        pos = 0
         for C in (512, 3, 512, 700, 64, 1, 512):
             K = (torch.randn(1, H, C, D, device=dev) * 2 + 0.3).bfloat16()
             V = (torch.randn(1, H, C, D, device=dev) - 0.5).bfloat16()
@@ -363,7 +364,6 @@ def test():
             worst = max(worst, err)
             good = err < 2e-2 and fl.nf == layers[0].nf
             ok &= good
-            pos += C
             print(f"prefill {kf}/{vf} chunk={C:4d} n={n:5d} packed={fl.nf:5d} max|fused-ref|={err:.2e} {'ok' if good else 'BAD'}")
     print("FUSED TEST", "OK" if ok else "FAILED", f"worst {worst:.2e}")
     return ok
