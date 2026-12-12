@@ -151,6 +151,95 @@ def _merge(PO, PM, PL, OUT, nslots, G: tl.constexpr, D: tl.constexpr, GP: tl.con
     tl.store(OUT + (h * G + g[:, None]) * D + d[None, :], out.to(tl.bfloat16), mask=g[:, None] < G)
 
 
+@triton.jit
+def _prefill_attn(Q, KQ, KS, VQ, VS, CBK, CBV, BK, BV, OUT, nf, cap, nb, bcap, sn, wn, n, C, scale,
+                  G: tl.constexpr, D: tl.constexpr, KBITS: tl.constexpr, KBLK: tl.constexpr,
+                  VBITS: tl.constexpr, VBLK: tl.constexpr, KASYM: tl.constexpr, VASYM: tl.constexpr,
+                  BM: tl.constexpr, BT: tl.constexpr):
+    """A chunk of C query tokens (rows g*C + c of kv head h) against all packed tokens, then the bf16 buffer
+    [sink | window], which ends with the chunk itself. Causal by absolute position (n tokens in total; query c
+    sits at n - C + c): sink token t is at t, window token w at n - wn + w. One pass with online softmax; nothing is expanded to the q heads or dequantized to memory."""
+    h = tl.program_id(0)
+    r = tl.program_id(1) * BM + tl.arange(0, BM)
+    rm = r < G * C
+    g = r // C
+    c = r % C
+    d = tl.arange(0, D)
+    q = tl.load(Q + ((h * G + g) * C + c)[:, None] * D + d[None, :], mask=rm[:, None], other=0.0)
+    ROWKQ: tl.constexpr = D * KBITS // 8
+    ROWKS: tl.constexpr = 2 * D if KASYM else D // KBLK
+    ROWVQ: tl.constexpr = D * VBITS // 8
+    ROWVS: tl.constexpr = 2 * D if VASYM else D // VBLK
+    kq = KQ + h * cap * ROWKQ
+    vq = VQ + h * cap * ROWVQ
+    if KASYM:
+        ks = KS + h * (cap // KBLK) * ROWKS
+    else:
+        ks = KS + h * cap * ROWKS
+    if VASYM:
+        vs = VS + h * (cap // VBLK) * ROWVS
+    else:
+        vs = VS + h * cap * ROWVS
+    m_i = tl.full([BM], float("-inf"), tl.float32)
+    l_i = tl.zeros([BM], tl.float32)
+    acc = tl.zeros([BM, D], tl.float32)
+    for start in range(0, nf, BT):  # packed tokens: all older than the chunk, visible to every query
+        t = start + tl.arange(0, BT)
+        tm = t < nf
+        k = _dq(kq, ks, t, d, tm, CBK, ROWKQ, ROWKS, KBITS, KBLK, KASYM).to(tl.bfloat16)
+        s = tl.where(tm[None, :], tl.dot(q, tl.trans(k)) * scale, float("-inf"))
+        m_new = tl.maximum(m_i, tl.max(s, 1))
+        m_use = tl.where(m_new == float("-inf"), 0.0, m_new)  # rows with nothing visible yet stay at zero
+        p = tl.exp(s - m_use[:, None])
+        alpha = tl.exp(m_i - m_use)
+        l_i = l_i * alpha + tl.sum(p, 1)
+        v = _dq(vq, vs, t, d, tm, CBV, ROWVQ, ROWVS, VBITS, VBLK, VASYM).to(tl.bfloat16)
+        acc = acc * alpha[:, None] + tl.dot(p.to(tl.bfloat16), v)
+        m_i = m_new
+    for start in range(0, nb, BT):  # bf16 buffer: sink always visible, window causal
+        t = start + tl.arange(0, BT)
+        tm = t < nb
+        qa = n - C + c[:, None]
+        ta = tl.where(t[None, :] < sn, t[None, :], n - wn + (t[None, :] - sn))
+        vis = tm[None, :] & (ta <= qa)
+        off = (h * bcap + t[:, None]) * D + d[None, :]
+        k = tl.load(BK + off, mask=tm[:, None], other=0.0)
+        s = tl.where(vis, tl.dot(q, tl.trans(k)) * scale, float("-inf"))
+        m_new = tl.maximum(m_i, tl.max(s, 1))
+        m_use = tl.where(m_new == float("-inf"), 0.0, m_new)
+        p = tl.exp(s - m_use[:, None])
+        alpha = tl.exp(m_i - m_use)
+        l_i = l_i * alpha + tl.sum(p, 1)
+        v = tl.load(BV + off, mask=tm[:, None], other=0.0)
+        acc = acc * alpha[:, None] + tl.dot(p.to(tl.bfloat16), v)
+        m_i = m_new
+    out = acc / l_i[:, None]
+    tl.store(OUT + (c * (G * tl.num_programs(0)) + h * G + g)[:, None] * D + d[None, :], out.to(tl.bfloat16),
+             mask=rm[:, None])
+
+
+def fused_prefill(q, layer, scale, BM=32, BT=16):
+    """q [1, Hq, C, D] (the chunk just appended to `layer`) -> [1, C, Hq, D]. One launch per layer."""
+    _, Hq, C, D = q.shape
+    H = layer.bk.shape[1]
+    G = Hq // H
+    assert q.shape[0] == 1 and layer.sn + layer.wn >= C
+    qf = q.contiguous()
+    out = torch.empty(1, C, Hq, D, device=q.device, dtype=q.dtype)
+    kb, kblk, kasym = layer.kspec
+    vb, vblk, vasym = layer.vspec
+    dev = q.device
+    kq = layer.kq if layer.kq is not None else qf  # no packed tokens yet: the packed loop does not run
+    ks = layer.ks if layer.ks is not None else qf
+    vq = layer.vq if layer.vq is not None else qf
+    vs = layer.vs if layer.vs is not None else qf
+    _prefill_attn[(H, triton.cdiv(G * C, BM))](
+        qf, kq, ks, vq, vs, _cb(kb, dev), _cb(vb, dev), layer.bk, layer.bv, out, layer.nf, layer.cap,
+        layer.sn + layer.wn, layer.bk.shape[2], layer.sn, layer.wn, layer.n, C, scale, G=G, D=D, KBITS=kb, KBLK=kblk,
+        VBITS=vb, VBLK=vblk, KASYM=kasym, VASYM=vasym, BM=BM, BT=BT, num_warps=4, num_stages=1)
+    return out
+
+
 _CB = {}
 
 
@@ -202,7 +291,8 @@ class Fused:
     def attend(self, module, q, k, v, attention_mask, scaling=None, **kw):
         layer = self.cache.layers[module.layer_idx]
         if getattr(layer, "skip", False):
-            out = fused_decode(q, layer, scaling if scaling is not None else q.shape[-1] ** -0.5)
+            sc = scaling if scaling is not None else q.shape[-1] ** -0.5
+            out = fused_decode(q, layer, sc) if q.shape[2] == 1 else fused_prefill(q, layer, sc)
             layer.after_fused()
             return out, None
         return self.orig(module, q, k, v, attention_mask, scaling=scaling, **kw)
@@ -232,6 +322,8 @@ def test():
             for layer in layers:
                 for i in range(0, n, 64):
                     layer.update(K[:, :, i:min(i + 64, n)], V[:, :, i:min(i + 64, n)])
+                    if layer.skip:  # fused prefill chunk: the attention hook would evict after reading
+                        layer.after_fused()
             q = torch.randn(1, Hq, 1, D, device=dev).bfloat16()
             k_all, v_all = layers[0].update(K[:, :, n:], V[:, :, n:])
             ref = torch.nn.functional.scaled_dot_product_attention(q.float(), k_all.float(), v_all.float(), enable_gqa=True, scale=D ** -0.5)
@@ -242,6 +334,37 @@ def test():
             good = err < 2e-2
             ok &= good
             print(f"{kf}/{vf} n={n:5d} packed={layers[1].nf:5d} max|fused-ref|={err:.2e} {'ok' if good else 'BAD'}")
+    # prefill: chunks of queries against packed + sink + window, causal, vs SDPA over the unfused cache's K/V
+    for kf, vf in (("lm3_16", "lm4"), ("taf3_128", "taf3_128"), ("taf3_64", "lm4")):
+        layers = []
+        for fused in (False, True):
+            L = type("L", (), {"is_initialized": True, "lazy_initialization": lambda s, *a: None})
+            layer = type("P", (kvrt.PackedMixin, L), {})()
+            layer._init_packed(kvrt.parse_spec(kf), kvrt.parse_spec(vf), 64, 4, 16, fused)
+            layers.append(layer)
+        pos = 0
+        for C in (512, 3, 512, 700, 64, 1, 512):
+            K = (torch.randn(1, H, C, D, device=dev) * 2 + 0.3).bfloat16()
+            V = (torch.randn(1, H, C, D, device=dev) - 0.5).bfloat16()
+            q = torch.randn(1, Hq, C, D, device=dev).bfloat16()
+            k_all, v_all = layers[0].update(K, V)
+            n = k_all.shape[-2]
+            mask = torch.arange(n, device=dev)[None, :] <= (n - C + torch.arange(C, device=dev))[:, None]
+            ref = torch.nn.functional.scaled_dot_product_attention(q.float(), k_all.float(), v_all.float(), attn_mask=mask,
+                                                                   enable_gqa=True, scale=D ** -0.5).transpose(1, 2)
+            fl = layers[1]
+            fl.update(K, V)
+            if fl.skip:
+                out = (fused_prefill(q, fl, D ** -0.5) if C > 1 else fused_decode(q, fl, D ** -0.5)).float()
+                fl.after_fused()
+            else:  # decode with nothing packed yet goes the unfused way
+                out = ref
+            err = float((out - ref).abs().max())
+            worst = max(worst, err)
+            good = err < 2e-2 and fl.nf == layers[0].nf
+            ok &= good
+            pos += C
+            print(f"prefill {kf}/{vf} chunk={C:4d} n={n:5d} packed={fl.nf:5d} max|fused-ref|={err:.2e} {'ok' if good else 'BAD'}")
     print("FUSED TEST", "OK" if ok else "FAILED", f"worst {worst:.2e}")
     return ok
 
