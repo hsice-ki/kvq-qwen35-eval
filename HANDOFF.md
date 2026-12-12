@@ -41,7 +41,9 @@ Long-context check (32768 tokens, 3 windows each of moby and wikitext; size at 3
 
 QAT on a 2-bit mix (ta2 on K0, V0, V2) with full-rank deltas: 95.99 / 95.24 -> 96.18 / 95.23 (nothing).
 Asymmetric Lloyd-Max levels (tal) are no better than uniform (taf). All RESULT lines: results/perchannel/results.txt.
-Next: a real packed runtime for taf (needs grouping 128 tokens before quantizing, which the bf16 window covers),
+Runtime done (kvrt.py / kvrt_fused.py take taf<b>_<blk>): 2B taf3_128 r256 at 65536 tokens stores 154.6 MiB
+vs 768.2 bf16 (-79.9%), decode peak 183.0 vs 851.5 MiB, fused decode 4.5% slower than bf16 (results/kvrt/rt_*_taf*.log).
+Old next: a real packed runtime for taf (needs grouping 128 tokens before quantizing, which the bf16 window covers),
 task accuracy (kvs_mc.py) for 2B taf3_128 r256, more windows to shrink the noise (about ±0.2 top-1).
 
 New code: `kvq_eval.py` formats tlm<b>[_blk], ta<b>_<blk> (bf16 min/step), taf<b>_<blk> (FP8 min/step),

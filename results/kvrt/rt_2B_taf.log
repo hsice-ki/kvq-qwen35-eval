@@ -1,0 +1,23 @@
+model /home/gpu-server/Desktop/models/Qwen3.5-2B-HF  weights 3589 MiB  fmt taf3_128/taf3_128 r256 s4 evict 16
+
+Accuracy vs bf16 cache: prefill 8192 tokens in chunks of 64, then 256 teacher-forced decode steps
+  packed  top-1 agreement 97.66%   KL 0.00269   decode 62.9 ms/token (bf16 53.1)
+  fused   top-1 agreement 98.05%   KL 0.00280   decode 67.4 ms/token (bf16 53.1)
+
+Memory (MiB above the weights; steady = after prefill, prefill peak and decode peak include temporaries)
+    ctx    cache  KV stored   steady prefill pk  decode pk  decode ms/tok
+   8192     bf16       96.2    115.3      207.5      124.7           52.0
+   8192   packed       23.3     48.4      156.8      105.0           63.7
+   8192    fused       23.3     48.4      156.8       57.5           54.4
+        packed saving      75.8%    58.0%      24.4%      15.8%
+        fused saving      75.8%    58.0%      24.4%      53.8%
+  32768     bf16      384.2    403.3      724.0      435.5           52.0
+  32768   packed       79.6     99.1      483.3      329.9           90.8
+  32768    fused       79.6     99.1      483.3      108.3           55.2
+        packed saving      79.3%    75.4%      33.2%      24.3%
+        fused saving      79.3%    75.4%      33.2%      75.1%
+  65536     bf16      768.2    787.3     1412.5      851.5           52.6
+  65536   packed      154.6    173.9      926.0      634.6          160.6
+  65536    fused      154.6    173.9      926.0      183.0           90.7
+        packed saving      79.9%    77.9%      34.4%      25.5%
+        fused saving      79.9%    77.9%      34.4%      78.5%

@@ -15,8 +15,19 @@ GP = 16        # q heads per kv head, padded to the tensor-core minimum
 
 
 @triton.jit
-def _dq(bq, bs, t, d, tm, cb, ROWQ: tl.constexpr, ROWS: tl.constexpr, BITS: tl.constexpr, BLK: tl.constexpr):
-    """Dequantize rows t (tile of tokens) x columns d to fp32. bq/bs point at this head's code/scale rows."""
+def _fp8(b):
+    """FP8 E4M3 byte (in an int32) to fp32; the formats never store NaN (values are clamped to 448)."""
+    e = (b >> 3) & 15
+    man = (b & 7).to(tl.float32)
+    v = tl.where(e == 0, man * 0.001953125, (1.0 + man * 0.125) * tl.exp2((e - 7).to(tl.float32)))
+    return tl.where((b & 128) != 0, -v, v)
+
+
+@triton.jit
+def _dq(bq, bs, t, d, tm, cb, ROWQ: tl.constexpr, ROWS: tl.constexpr, BITS: tl.constexpr, BLK: tl.constexpr,
+        ASYM: tl.constexpr):
+    """Dequantize rows t (tile of tokens) x columns d to fp32. bq/bs point at this head's code/scale rows.
+    ASYM (taf): bs holds one row per group of BLK tokens: D FP8 minimums, then D FP8 steps; value = min + code*step."""
     row = bq + t[:, None] * ROWQ
     m = tm[:, None]
     if BITS == 4:
@@ -30,17 +41,20 @@ def _dq(bq, bs, t, d, tm, cb, ROWQ: tl.constexpr, ROWS: tl.constexpr, BITS: tl.c
     else:
         b = tl.load(row + d[None, :] // 4, mask=m, other=0).to(tl.int32)
         code = (b >> ((d[None, :] % 4) * 2)) & 3
+    if ASYM:
+        pr = bs + (t[:, None] // BLK) * ROWS + d[None, :]
+        lo = _fp8(tl.load(pr, mask=m, other=0).to(tl.int32))
+        st = _fp8(tl.load(pr + ROWS // 2, mask=m, other=0).to(tl.int32))
+        return code.to(tl.float32) * st + lo
     sb = tl.load(bs + t[:, None] * ROWS + d[None, :] // BLK, mask=m, other=0).to(tl.int32)
-    e = (sb >> 3) & 15
-    man = (sb & 7).to(tl.float32)
-    sc = tl.where(e == 0, man * 0.001953125, (1.0 + man * 0.125) * tl.exp2((e - 7).to(tl.float32)))  # FP8 E4M3, scale >= 0
-    return tl.load(cb + code) * sc
+    return tl.load(cb + code) * _fp8(sb)
 
 
 @triton.jit
 def _far_attn(Q, KQ, KS, VQ, VS, CBK, CBV, PO, PM, PL, nf, cap, nslots, scale,
               G: tl.constexpr, D: tl.constexpr, KBITS: tl.constexpr, KBLK: tl.constexpr,
-              VBITS: tl.constexpr, VBLK: tl.constexpr, BT: tl.constexpr, GP: tl.constexpr):
+              VBITS: tl.constexpr, VBLK: tl.constexpr, BT: tl.constexpr, GP: tl.constexpr,
+              KASYM: tl.constexpr, VASYM: tl.constexpr):
     h = tl.program_id(0)
     sp = tl.program_id(1)
     nsplit = tl.num_programs(1)
@@ -51,27 +65,33 @@ def _far_attn(Q, KQ, KS, VQ, VS, CBK, CBV, PO, PM, PL, nf, cap, nslots, scale,
     g = tl.arange(0, GP)
     q = tl.load(Q + (h * G + g[:, None]) * D + d[None, :], mask=g[:, None] < G, other=0.0)
     ROWKQ: tl.constexpr = D * KBITS // 8
-    ROWKS: tl.constexpr = D // KBLK
+    ROWKS: tl.constexpr = 2 * D if KASYM else D // KBLK
     ROWVQ: tl.constexpr = D * VBITS // 8
-    ROWVS: tl.constexpr = D // VBLK
+    ROWVS: tl.constexpr = 2 * D if VASYM else D // VBLK
     kq = KQ + h * cap * ROWKQ
-    ks = KS + h * cap * ROWKS
     vq = VQ + h * cap * ROWVQ
-    vs = VS + h * cap * ROWVS
+    if KASYM:  # taf: one scale row per token group
+        ks = KS + h * (cap // KBLK) * ROWKS
+    else:
+        ks = KS + h * cap * ROWKS
+    if VASYM:
+        vs = VS + h * (cap // VBLK) * ROWVS
+    else:
+        vs = VS + h * cap * ROWVS
     m_i = tl.full([GP], float("-inf"), tl.float32)
     l_i = tl.zeros([GP], tl.float32)
     acc = tl.zeros([GP, D], tl.float32)
     for start in range(lo, hi, BT):
         t = start + tl.arange(0, BT)
         tm = t < hi
-        k = _dq(kq, ks, t, d, tm, CBK, ROWKQ, ROWKS, KBITS, KBLK).to(tl.bfloat16)
+        k = _dq(kq, ks, t, d, tm, CBK, ROWKQ, ROWKS, KBITS, KBLK, KASYM).to(tl.bfloat16)
         s = tl.dot(q, tl.trans(k)) * scale
         s = tl.where(tm[None, :], s, float("-inf"))
         m_new = tl.maximum(m_i, tl.max(s, 1))
         p = tl.exp(s - m_new[:, None])
         alpha = tl.exp(m_i - m_new)
         l_i = l_i * alpha + tl.sum(p, 1)
-        v = _dq(vq, vs, t, d, tm, CBV, ROWVQ, ROWVS, VBITS, VBLK).to(tl.bfloat16)
+        v = _dq(vq, vs, t, d, tm, CBV, ROWVQ, ROWVS, VBITS, VBLK, VASYM).to(tl.bfloat16)
         acc = acc * alpha[:, None] + tl.dot(p.to(tl.bfloat16), v)
         m_i = m_new
     o = (h * nslots + sp) * GP
@@ -156,11 +176,11 @@ def fused_decode(q, layer, scale):
     pl = torch.empty_like(pm)
     qf = q if q.is_contiguous() else q.contiguous()
     if nf:
-        kb, kblk = layer.kspec
-        vb, vblk = layer.vspec
+        kb, kblk, kasym = layer.kspec
+        vb, vblk, vasym = layer.vspec
         _far_attn[(H, nsplit)](qf, layer.kq, layer.ks, layer.vq, layer.vs, _cb(kb, dev), _cb(vb, dev),
                                po, pm, pl, nf, layer.cap, nslots, scale, G=G, D=D, KBITS=kb, KBLK=kblk,
-                               VBITS=vb, VBLK=vblk, BT=BT, GP=GP, num_warps=4)
+                               VBITS=vb, VBLK=vblk, BT=BT, GP=GP, KASYM=kasym, VASYM=vasym, num_warps=4)
     _win_attn[(H,)](qf, layer.bk, layer.bv, po, pm, pl, nb, layer.bk.shape[2], nsplit, nslots, scale,
                     G=G, D=D, BT=BT, GP=GP, num_warps=4)
     out = torch.empty(1, 1, Hq, D, device=dev, dtype=q.dtype)
@@ -198,7 +218,8 @@ def test():
     H, Hq, D = 2, 8, 256
     worst = 0.0
     ok = True
-    for kf, vf in (("lm3", "lm4"), ("lm3_16", "lm4_64"), ("lm4", "lm3_16")):
+    for kf, vf in (("lm3", "lm4"), ("lm3_16", "lm4_64"), ("lm4", "lm3_16"), ("taf3_128", "taf3_128"),
+                   ("taf3_64", "lm4"), ("lm3_16", "taf4_128")):
         for n in (40, 300, 5000):
             layers = []
             for fused in (False, True):
@@ -206,8 +227,8 @@ def test():
                 layer = type("P", (kvrt.PackedMixin, L), {})()
                 layer._init_packed(kvrt.parse_spec(kf), kvrt.parse_spec(vf), 64, 4, 16, fused)
                 layers.append(layer)
-            K = (torch.randn(1, H, n + 1, D, device=dev) * 2).bfloat16()
-            V = torch.randn(1, H, n + 1, D, device=dev).bfloat16()
+            K = (torch.randn(1, H, n + 1, D, device=dev) * 2 + torch.randn(D, device=dev)).bfloat16()  # per-channel offsets
+            V = (torch.randn(1, H, n + 1, D, device=dev) - 0.5).bfloat16()
             for layer in layers:
                 for i in range(0, n, 64):
                     layer.update(K[:, :, i:min(i + 64, n)], V[:, :, i:min(i + 64, n)])

@@ -111,3 +111,24 @@ Measured on the RTX 3060 (MiB above the weights, bf16 cache vs packed cache with
 - Prefill is not fused: it dequantizes per chunk, and its peak is dominated by the attention score matrix, so the prefill peak only drops about 32%.
 - Window: it holds `recent` to `recent + evict` tokens (64 to 80), a little more than the eval's exact 64, because tokens are packed in chunks of 16.
 - Not done: batch size above 1, other model sizes, speed comparison against a tuned bf16 kernel (the bf16 baseline here is stock SDPA), and a llama.cpp port.
+
+### Per-channel `taf` format in the runtime
+
+`--fmt taf3_128/taf3_128`: per channel, 3-bit uniform levels with an FP8 minimum and FP8 step for every group of 128 tokens (KIVI-style, 3.125 bits per value). It needs no learned scales, so it runs on the plain models. Tokens are packed in whole groups of 128, so with `--recent 256` the bf16 window holds 256 to 384 tokens.
+
+```
+python kvrt.py --model <plain dir> --text moby.txt --fmt taf3_128/taf3_128 --recent 256 --sink 4 \
+    --ctx 8192,32768,65536 --acc-ctx 8192 --decode 256 --fused
+```
+
+| model, format | context | KV stored | decode peak memory | decode ms/token |
+|---|---|---|---|---|
+| 2B, taf3_128 r256 | 8192 | 96.2 -> 23.3 (-75.8%) | 124.7 -> 57.5 (-54%) | |
+| 2B, taf3_128 r256 | 32768 | 384.2 -> 79.6 (-79.3%) | 435.5 -> 108.3 (-75%) | 52.0 -> 55.2 |
+| 2B, taf3_128 r256 | 65536 | 768.2 -> 154.6 (-79.9%) | 851.5 -> 183.0 (-78.5%) | 66.7 -> 69.7 (alone) |
+| 0.8B, taf3_128 r256 | 65536 | 768.2 -> 154.6 (-79.9%) | 851.5 -> 184.0 (-78.4%) | 55.2 -> 56.8 (RTX 3050) |
+
+- Against the lm formats above at 65536 tokens: 154.6 instead of 187-188 MiB stored (17% less), decode peak 183 instead of 216.
+- Quality against the bf16 cache (8192 prefill, 256 decode steps, fused): 2B top-1 98.05% KL 0.0028; 0.8B top-1 97.66% KL 0.0018. The long-context fake-quant eval (3 windows of 32768): 2B 97.03 / 97.25 moby / wikitext, better than the trained lm3_16/lm4 model (96.92 / 96.89) at 20.2% instead of 24.4%.
+- Speed: run alone, 2B fused at 65536 is 4.5% slower than bf16. With jobs on both GPUs at once it read 90.7 ms/token: decode is CPU launch-bound, so two processes slow each other.
+
