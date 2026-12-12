@@ -239,6 +239,58 @@ for _bits in (2, 3, 4):
             BITS["h" + _n] = BITS[_n]
 
 
+def fq_asym(x, bits, block=32, dt=torch.bfloat16):
+    """Asymmetric uniform (KIVI): per block a minimum and a step stored in dt (bf16, or FP8 E4M3),
+    2^bits levels from the minimum up; values outside the stored range clamp to the end levels."""
+    xb = _blocks(x, block)
+    lo = xb.amin(-1, keepdim=True).clamp(-448, 448).to(dt).float()
+    s = ((xb.amax(-1, keepdim=True) - lo) / (2 ** bits - 1)).clamp(max=448).to(dt).float()
+    safe = torch.where(s > 0, s, torch.ones_like(s))
+    out = ((xb - lo) / safe).round().clamp(0, 2 ** bits - 1) * safe + lo
+    return out.reshape(x.shape).to(x.dtype)
+
+
+def along_tokens(f, block):
+    """Run block format f along the token axis (one block = `block` tokens of one channel) instead of along
+    channels: K [B,H,T,D] and V [B,T,H*D] as the hooks pass them; a 2-D input is [tokens, channels].
+    The token axis is zero-padded to a multiple of the block (zeros never raise a block max or lower a min
+    below 0, and are cut off again). A real cache quantizes a block once its `block` tokens have arrived."""
+    def g(x):
+        ax = {4: 2, 3: 1, 2: 0}[x.dim()]
+        y = x.movedim(ax, -1)
+        T = y.shape[-1]
+        y = torch.nn.functional.pad(y, (0, -T % block)).contiguous()
+        return f(y)[..., :T].movedim(-1, ax).contiguous()
+    return g
+
+
+def token_scaled(f, n=256):
+    """Divide each token's n-wide head vector by its own FP8 absmax scale, run f, multiply back.
+    Takes the per-token magnitude out before per-channel (along-token) blocks; costs 8 bits per n values."""
+    def g(x):
+        xs = x.float().unflatten(-1, (-1, n))
+        sc = xs.abs().amax(-1, keepdim=True).clamp(max=448.0).to(torch.float8_e4m3fn).float()
+        safe = torch.where(sc > 0, sc, torch.ones_like(sc))
+        y = f((xs / safe).flatten(-2).to(x.dtype)).float().unflatten(-1, (-1, n))
+        return (y * safe).flatten(-2).to(x.dtype)
+    return g
+
+
+for _bits in (2, 3, 4):  # "tlm<b>[_blk]" / "ta<b>_<blk>": per channel, blocks along tokens (KIVI-style for K)
+    for _blk in (32, 64, 128):
+        _n = f"tlm{_bits}" + ("" if _blk == 32 else f"_{_blk}")
+        FORMATS[_n] = along_tokens((lambda b, k: lambda x: fq_lm(x, b, k))(_bits, _blk), _blk)
+        BITS[_n] = _bits + 8 / _blk
+        FORMATS[f"ta{_bits}_{_blk}"] = along_tokens((lambda b, k: lambda x: fq_asym(x, b, k))(_bits, _blk), _blk)
+        BITS[f"ta{_bits}_{_blk}"] = _bits + 32 / _blk
+        FORMATS[f"taf{_bits}_{_blk}"] = along_tokens(
+            (lambda b, k: lambda x: fq_asym(x, b, k, torch.float8_e4m3fn))(_bits, _blk), _blk)
+        BITS[f"taf{_bits}_{_blk}"] = _bits + 16 / _blk
+        for _t in (_n, f"ta{_bits}_{_blk}"):  # "n<fmt>": per-token FP8 scale first
+            FORMATS["n" + _t] = token_scaled(FORMATS[_t])
+            BITS["n" + _t] = BITS[_t] + 8 / 256
+
+
 # --------------------------------------------------------------------------- hooks
 class KVQuant:
     """Fake-quantizes K (after RoPE) and V of every full-attention layer."""
@@ -401,7 +453,7 @@ def selftest():
         # exempt: jit* add random noise; s4h* on this 2-D test input keep the first 4 *columns* (the sink axis is
         # tokens only for 3-D/4-D K/V), which the Hadamard then mixes, so a second pass differs; tq*/lm* store a new
         # norm / fp8 scale on the second pass (hlm*: after the rotation)
-        if not idem and name not in ("none", "nvfp4g") and not name.startswith(("s4h", "jit", "tq", "lm", "hlm")):
+        if not idem and name not in ("none", "nvfp4g") and not name.startswith(("s4h", "jit", "tq", "lm", "hlm", "tlm", "ta", "ntlm", "nta", "taf")):
             print("not idempotent:", name)
             ok = False
     zero = torch.zeros(4, 256)  # one head: every block size (16, 32, 64, 256) divides it

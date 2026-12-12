@@ -9,6 +9,31 @@ On Qwen3.5-0.8B and 2B, find a KV-cache format plus training recipe with all of:
 
 Qwen4 is on hold (#80, #81).
 
+## In flight (branch `qat-fullrank`): cache at 20% or less, top-1 loss under 3%, 0.8B first
+
+Server dir `gpu-server:~/Desktop/kvq_full` (its own copies of kvq_qat.py / kvq_eval.py; texts symlinked from
+kvq_qat). Both GPUs run 0.8B jobs at once (3050: seq 512 for full-rank training, it runs out of memory at 1024).
+Logs: `runs/*.log`, `RESULT |` lines. 0.8B, r64 s4, size at 8192 tokens:
+
+| config | size | training | moby / wikitext top-1 |
+|---|---|---|---|
+| lm3/lm3 (per token) | 21.0% | none / --smooth 300 | 95.49 / 94.41 -> 96.51 / 95.74 |
+| lm3:lm3:lm3:lm4:lm4:lm3/lm3 | 22.0% | --smooth 300 | 96.96 / 96.36 |
+| same | 22.0% | --smooth + full-rank q,k,v,o deltas, wlr 3e-6 | 96.73 / 96.22 (no gain; 2e-5 and 1e-4 diverge) |
+| tlm3/tlm3 (per channel, blocks of 32 tokens) | 21.0% | none | 96.14 / 95.59 |
+| **ta3_128/ta3_128** (asymmetric per channel, KIVI-style) | 21.0% | none | **96.99 / 96.37** |
+| **ta3_64/ta3_64** | 22.5% | none | **97.43 / 96.76** |
+| any one layer at ta2_128, rest ta3_128 | 20.5% | none | 0.2 to 1.2 lower; K0, V0, V2 cheapest; K3, K4, V3, V4 worst |
+
+Findings: per-channel (along-token) blocks beat per-token blocks by about +1 top-1 at the same bits, with no
+training. Weight QAT (full-rank deltas) and learning-rate / step changes add nothing over --smooth. --smooth cannot
+help per-channel formats (a per-channel scale cancels inside a per-channel block). Cross-layer sharing was already
+ruled out (results/train_share*.log: one shared pair costs about 7 points even after training).
+
+New code: `kvq_eval.py` formats tlm<b>[_blk], ta<b>_<blk> (bf16 min/step), taf<b>_<blk> (FP8 min/step),
+n<fmt> (per-token FP8 pre-scale, hurts ta); `kvq_qat.py --rank 0` full-rank deltas, `--wlr`, adapters attached
+before KVShare (v_proj adapters used to skip the V quantizer), Smooth.fold scales v/o adapters too.
+
 ## Status: target reached (PR #86, stacked on #58)
 
 | model | config | size | moby / wikitext top-1 | tasks |

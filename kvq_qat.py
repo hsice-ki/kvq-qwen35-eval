@@ -24,22 +24,33 @@ from torch.utils.checkpoint import checkpoint
 
 
 class LoRALinear(torch.nn.Module):
-    """base(x) + scale * B(A(x)); B starts at zero so training starts from the original model."""
+    """base(x) + scale * B(A(x)); B starts at zero so training starts from the original model.
+    rank 0 = full-rank delta: base(x) + B x with B the size of the weight (A is None)."""
 
     on = True  # class-wide switch: the reference pass runs without LoRA
 
     def __init__(self, base, rank, alpha):
         super().__init__()
         self.base = base
+        self.in_features, self.out_features = base.in_features, base.out_features
         dev = base.weight.device
+        if rank == 0:
+            self.A, self.scale = None, 1.0
+            self.B = torch.nn.Parameter(torch.zeros(base.out_features, base.in_features, device=dev))
+            return
         self.A = torch.nn.Parameter(torch.randn(rank, base.in_features, device=dev) / base.in_features ** 0.5)
         self.B = torch.nn.Parameter(torch.zeros(base.out_features, rank, device=dev))
         self.scale = alpha / rank
 
+    @property
+    def weight(self):
+        return self.base.weight
+
     def forward(self, x):
         if not LoRALinear.on:
             return self.base(x)
-        return self.base(x) + ((x.float() @ self.A.T) @ self.B.T * self.scale).to(x.dtype)
+        d = x.float() if self.A is None else x.float() @ self.A.T
+        return self.base(x) + (d @ self.B.T * self.scale).to(x.dtype)
 
 
 def ste(f):
@@ -198,6 +209,11 @@ class Smooth(torch.nn.Module):
             groups = op.in_features // (self.hkv * self.D)  # q heads per kv head
             inv = (1 / sv).view(self.hkv, 1, self.D).expand(self.hkv, groups, self.D).reshape(-1)
             op.weight.copy_(op.weight.float() * inv[None, :])
+            if isinstance(at.v_proj, LoRALinear):  # adapters on v_proj/o_proj must scale with the weights they add to
+                at.v_proj.B.mul_(sv[:, None])
+            if isinstance(at.o_proj, LoRALinear):
+                t = at.o_proj
+                (t.B if t.A is None else t.A).mul_(inv[None, :])
         self.pk.zero_()  # scales now live in the weights; the wrapper becomes a no-op
         self.pv.zero_()
 
@@ -213,7 +229,8 @@ def load_lora(model, path):
                      and hasattr(m, "layer_idx")], key=lambda m: m.layer_idx)
     loras = add_lora(layers, ck["targets"], ck["rank"], all_mlps(model) if ck.get("mlp") else ())
     for k, m in loras.items():
-        m.A.data.copy_(ck["lora"][k]["A"])
+        if m.A is not None:
+            m.A.data.copy_(ck["lora"][k]["A"])
         m.B.data.copy_(ck["lora"][k]["B"])
     if ck.get("smooth") and "cb" in ck["smooth"]:
         # shortcut: kvs_mc/kvs_passkey quantize with kvq_eval.FORMATS, which has no per-layer codebooks; add them there to evaluate these
@@ -279,6 +296,8 @@ def selftest():
     m = LoRALinear(base, 2, 4)
     x = torch.randn(3, 8)
     ok &= torch.allclose(m(x), base(x))  # B = 0 at init
+    m0 = LoRALinear(base, 0, 0)
+    ok &= torch.allclose(m0(x), base(x)) and m0.B.shape == base.weight.shape
     f = ste(torch.round)
     x = torch.randn(5, requires_grad=True)
     y = f(x)
@@ -300,6 +319,10 @@ def selftest():
         ids = torch.randint(0, model.config.vocab_size, (1, 64), generator=torch.Generator().manual_seed(0))
         fq = lambda x: kvq_eval.fq_lm(x, 3)
         fmts = {"none": lambda x: x}
+        attn = sorted([m for m in model.modules() if hasattr(m, "k_proj") and hasattr(m, "layer_idx")], key=lambda m: m.layer_idx)
+        with torch.no_grad():  # full-rank deltas on every projection: fold() must scale the v/o ones too
+            for m in add_lora(attn, ["q", "k", "v", "o"], 0).values():
+                m.B.normal_(0, 0.02)
         kv = E.KVShare(model, fmts)
         sm = Smooth(kv.layers, model.config)
         with torch.no_grad():
@@ -335,7 +358,8 @@ def main():
     ap.add_argument("--eval-text", default="moby.txt,wikitext.txt", help="comma list; first --eval-windows windows of each")
     ap.add_argument("--fmt", default="tq4/tq3", help="K/V format(s), kvs_eval syntax: 'K/V', or per-layer a:b:c:d:e:f")
     ap.add_argument("--targets", default="k,v", help="LoRA on these projections of the full-attention layers: q,k,v,o")
-    ap.add_argument("--rank", type=int, default=16)
+    ap.add_argument("--rank", type=int, default=16, help="LoRA rank; 0 = train a full-rank delta of each weight")
+    ap.add_argument("--wlr", type=float, default=None, help="learning rate of the LoRA/delta weights (default --lr)")
     ap.add_argument("--mlp", action="store_true", help="also LoRA gate/up/down_proj of every layer's MLP")
     ap.add_argument("--codebook", action="store_true",
                     help="learn one codebook per attention layer, K/V and bit-width for lm formats (stored with the format)")
@@ -384,6 +408,11 @@ def main():
         train.append(ids)
     print("train texts (sampled equally):", ", ".join(f"{p} {t.shape[1]} tok" for p, t in zip(a.train_text.split(","), train)))
 
+    # adapters first: KVShare hooks v_proj, and the hook must see the adapter's output so V is quantized whole
+    targets = [t.strip() for t in a.targets.split(",") if t.strip()]
+    attn = sorted([m for m in model.modules() if hasattr(m, "k_proj") and hasattr(m, "v_proj") and hasattr(m, "layer_idx")],
+                  key=lambda m: m.layer_idx)
+    loras = add_lora(attn, targets, a.rank, all_mlps(model) if a.mlp else ())
     fmts = {}
     kv = E.KVShare(model, fmts)
     smooth = Smooth(kv.layers, model.config.get_text_config()) if a.smooth or a.codebook else None
@@ -405,9 +434,8 @@ def main():
         print(f"window: recent {a.recent} + sink {a.sink} tokens in bf16; KV size {100 * size:.1f}% becomes "
               f"{100 * win.size(size, a.eval_len):.1f}% at {a.eval_len} tokens, {100 * win.size(size, 32768):.1f}% at 32768")
         size = win.size(size, a.eval_len)
-    targets = [t.strip() for t in a.targets.split(",") if t.strip()]
-    loras = add_lora(kv.layers, targets, a.rank, all_mlps(model) if a.mlp else ())
-    params = [p for m in loras.values() for p in (m.A, m.B)]
+    wparams = [p for m in loras.values() for p in (m.A, m.B) if p is not None]
+    params = list(wparams)
     if a.smooth:
         params += [smooth.pk, smooth.pv]
     if a.codebook:
@@ -427,8 +455,11 @@ def main():
         print(f"RESULT | {name} | PTQ | " + " | ".join(f"{p} top1 {100 * m['top1']:.2f} KL {m['kl']:.5f}" for p, m in before.items()))
         return
 
-    opt = torch.optim.AdamW(params, lr=a.lr, weight_decay=0.0)
-    sched = torch.optim.lr_scheduler.OneCycleLR(opt, a.lr, total_steps=a.steps, pct_start=0.05)
+    wlr = a.wlr if a.wlr is not None else a.lr
+    rest = params[len(wparams):]
+    groups = [g for g in ({"params": wparams, "lr": wlr}, {"params": rest, "lr": a.lr}) if g["params"]]
+    opt = torch.optim.AdamW(groups, weight_decay=0.0)
+    sched = torch.optim.lr_scheduler.OneCycleLR(opt, [g["lr"] for g in groups], total_steps=a.steps, pct_start=0.05)
     rng = random.Random(a.seed)
     t0 = time.time()
     hist = []
@@ -471,12 +502,13 @@ def main():
         print(f"learned scales: K {float(sk.min()):.3f}..{float(sk.max()):.3f}, V {float(sv.min()):.3f}..{float(sv.max()):.3f}")
         smooth.fold()  # evaluate the deployable model: scales folded into the weights
     torch.save({"targets": targets, "rank": a.rank, "fmt": a.fmt, "mlp": a.mlp, "smooth": sm_state,
-                "lora": {k: {"A": m.A.detach().cpu(), "B": m.B.detach().cpu()} for k, m in loras.items()}}, a.save)
+                "lora": {k: {"A": None if m.A is None else m.A.detach().cpu(), "B": m.B.detach().cpu()}
+                         for k, m in loras.items()}}, a.save)
     after, lora_only = run_eval(cfg, True), run_eval(none_cfg, True)
     for p in evals:
         print(fmt_row(f"AFTER (QAT) {p}", after[p]))
         print(fmt_row(f"LoRA only, bf16 cache {p}", lora_only[p]))
-    print(f"RESULT | {name} | {a.targets}{'+mlp' if a.mlp else ''} r{a.rank} | {a.steps}x{a.accum}x{a.seq_len} lr{a.lr} | "
+    print(f"RESULT | {name} | {a.targets}{'+mlp' if a.mlp else ''} r{a.rank} | {a.steps}x{a.accum}x{a.seq_len} lr{a.lr} wlr{wlr} | "
           + " | ".join(f"{p} top1 {100 * before[p]['top1']:.2f} -> {100 * after[p]['top1']:.2f} "
                        f"KL {before[p]['kl']:.5f} -> {after[p]['kl']:.5f}" for p in evals) + f" | {a.save}")
     if win:
