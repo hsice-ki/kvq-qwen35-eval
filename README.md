@@ -112,6 +112,22 @@ Measured on the RTX 3060 (MiB above the weights, bf16 cache vs packed cache with
 - Window: it holds `recent` to `recent + evict` tokens (64 to 80), a little more than the eval's exact 64, because tokens are packed in chunks of 16.
 - Not done: batch size above 1, other model sizes, speed comparison against a tuned bf16 kernel (the bf16 baseline here is stock SDPA), and a llama.cpp port.
 
+### Fused prefill (#97)
+
+`--fused` now also runs prefill chunks through a Triton kernel (`_prefill_attn`): a chunk of queries against the packed codes and the bf16 sink/window, causal by absolute position, online softmax. Stock prefill was the memory peak because transformers expands K/V of the whole context from 2 to 8 heads (`repeat_kv`) whenever a mask is passed; see `results/kvrt/prefill_profile.md`.
+
+2B, taf3_128/taf3_128 r256 s4, RTX 3060, MiB above the weights (`results/kvrt/rt_2B_fused_prefill.log`):
+
+| context | KV stored | prefill peak | decode peak | prefill seconds (bf16 / unfused / fused) |
+|---|---|---|---|---|
+| 8192 | 96.2 -> 23.3 (-75.8%) | 207.5 -> 91.0 (-56.1%) | 124.7 -> 57.0 (-54.2%) | 1.69 / 1.86 / 1.79 |
+| 32768 | 384.2 -> 79.6 (-79.3%) | 724.0 -> 153.2 (-78.8%) | 435.5 -> 108.0 (-75.2%) | 9.13 / 11.31 / 10.55 |
+| 65536 | 768.2 -> 154.6 (-79.9%) | 1412.5 -> 244.2 (-82.7%) | 851.5 -> 183.0 (-78.5%) | 24.44 / 32.96 / 30.69 |
+
+- Against a bf16 path that avoids `repeat_kv` (`TRANSFORMERS_SDPA_FORCE_GQA=1`, prefill peak 899 MiB at 65536) the saving is 72.8%; what is left in the packed peak is the packed cache plus non-KV buffers both paths have.
+- Accuracy (8192 prefill in chunks of 64, then 256 decode steps): top-1 98.83%, KL 0.00285 (unfused prefill: 97.66%, 0.00269).
+- Prefill is 26% slower than stock bf16 at 65536 (faster than the unfused packed path); the kernel tiles are not tuned. At short context the fixed non-KV buffers dominate, so the prefill saving is smaller.
+
 ### Per-channel `taf` format in the runtime
 
 `--fmt taf3_128/taf3_128`: per channel, 3-bit uniform levels with an FP8 minimum and FP8 step for every group of 128 tokens (KIVI-style, 3.125 bits per value). It needs no learned scales, so it runs on the plain models. Tokens are packed in whole groups of 128, so with `--recent 256` the bf16 window holds 256 to 384 tokens.

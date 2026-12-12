@@ -209,8 +209,8 @@ class PackedMixin:
         if not self.is_initialized:
             self.lazy_initialization(key_states, value_states)
         self._append(key_states, value_states)
-        if self.fused and key_states.shape[-2] == 1 and self.nf:
-            # decode step: the fused kernel reads the packed buffers, nothing is dequantized here
+        if self.fused and (key_states.shape[-2] > 1 or self.nf):
+            # the fused kernels read the packed and bf16 buffers themselves: no dequantized or concatenated copy
             self.skip = True
             return key_states, value_states
         # attention sees: sink + dequantized packed tokens + the whole bf16 window (before eviction)
@@ -345,9 +345,11 @@ def run_once(model, ids, P, D, cache, chunk, dev):
     base = torch.cuda.memory_allocated()
     torch.cuda.reset_peak_memory_stats()
     out = None
+    tp = time.time()
     for i in range(0, P, chunk):
         out = model(input_ids=ids[:, i:min(i + chunk, P)].to(dev), cache=cache, use_cache=True, logits_to_keep=1)
     torch.cuda.synchronize()
+    prefill_s = time.time() - tp
     after_prefill = torch.cuda.memory_allocated() - base
     prefill_peak = torch.cuda.max_memory_allocated() - base
     torch.cuda.reset_peak_memory_stats()
@@ -358,7 +360,8 @@ def run_once(model, ids, P, D, cache, chunk, dev):
         lp.append(torch.log_softmax(out.logits[0, -1].float(), -1).cpu())
     torch.cuda.synchronize()
     ms = (time.time() - t0) / max(D - 1, 1) * 1000
-    return torch.stack(lp), {"steady": after_prefill, "peak": prefill_peak, "dpeak": torch.cuda.max_memory_allocated() - base}, ms
+    return torch.stack(lp), {"steady": after_prefill, "peak": prefill_peak, "dpeak": torch.cuda.max_memory_allocated() - base,
+                             "prefill_s": prefill_s}, ms
 
 
 def compare(ref, q):
@@ -427,7 +430,7 @@ def main():
         print(f"  {name:7s} top-1 agreement {m['top1']:.2f}%   KL {m['kl']:.5f}   decode {ms:.1f} ms/token (bf16 {ms_ref:.1f})", flush=True)
 
     print("\nMemory (MiB above the weights; steady = after prefill, prefill peak and decode peak include temporaries)")
-    print(f"{'ctx':>7s} {'cache':>8s} {'KV stored':>10s} {'steady':>8s} {'prefill pk':>10s} {'decode pk':>10s} {'decode ms/tok':>14s}")
+    print(f"{'ctx':>7s} {'cache':>8s} {'KV stored':>10s} {'steady':>8s} {'prefill pk':>10s} {'decode pk':>10s} {'decode ms/tok':>14s} {'prefill s':>10s}")
     for T in ctxs:
         res = {}
         for name in modes:
@@ -437,7 +440,7 @@ def main():
             kvb = cache_bytes(c) if name != "bf16" else bf16_cache_bytes(c)
             res[name] = (kvb, mem, ms)
             print(f"{T:7d} {name:>8s} {kvb / 2**20:10.1f} {mem['steady'] / 2**20:8.1f} {mem['peak'] / 2**20:10.1f} "
-                  f"{mem['dpeak'] / 2**20:10.1f} {ms:14.1f}", flush=True)
+                  f"{mem['dpeak'] / 2**20:10.1f} {ms:14.1f} {mem['prefill_s']:10.2f}", flush=True)
             del c
         b = res["bf16"]
         for name in modes[1:]:
