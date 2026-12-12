@@ -35,7 +35,7 @@ MiB above the weights, from `rt_2B_256k.log` (taf) and `rt_2B_256k_kvsmooth.log`
 | decode peak | 3320.3 | 633.0 (-80.9%) | 773.5 (-76.7%) |
 | prefill seconds | 254 | 294 | 359 |
 
-The `lm` prefill path is slower than `taf` because each tile does a codebook lookup per value.
+These prefill times are from before #102. With the segmented dequantization of #102 both take about 204 s at 260000 tokens (`prefill_dq.md`).
 
 ## How it was run
 

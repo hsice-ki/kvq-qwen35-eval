@@ -40,3 +40,14 @@ The prefill peak, measured with the new code, is unchanged at every length: the 
 | noise floor: bf16 cache, SDPA vs eager attention | 98.44% | 1.96e-3 |
 
 At the end of prefill (8192 and 32768 tokens), fused and unfused agree 100% on top-1.
+
+## 2B at 260000 tokens (maximum context)
+
+Prefill in chunks of 512, then 64 decode steps, RTX 3060. Logs: `rt_2B_256k_prefill_dq.log` (taf) and `rt_2B_256k_kvsmooth_prefill_dq.log` (kvsmooth model, lm). The "before #102" numbers are from `rt_2B_256k.log` and `rt_2B_256k_kvsmooth.log`.
+
+| setup | prefill seconds bf16 / fused (before #102) | prefill peak bf16 -> fused (before) | fused top-1 / KL vs bf16 (before) |
+|---|---|---|---|
+| taf3_128 r256 | 255.1 / **204.6** (294.1) | 5485.7 -> 862.8 (862.8) | 93.75% / 0.00637 (93.75% / 0.00763) |
+| kvsmooth lm3_16/lm4 r64 | 255.2 / **204.4** (359.1) | 5485.7 -> 1029.3 (1029.3) | 96.88% / 0.00539 (96.88% / 0.00564) |
+
+At maximum context the fused prefill is now 20% faster than bf16 for both formats. The prefill peak is unchanged, and accuracy is the same or slightly better (64 decode steps, so one token is 1.6 points of top-1).
