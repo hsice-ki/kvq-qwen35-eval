@@ -1,0 +1,68 @@
+fd_w3e6.log:RESULT | Qwen3.5-0.8B-HF | lm3:lm3:lm3:lm4:lm4:lm3/lm3 r64 s4 | 22.0% | q,k,v,o r0 | 300x8x1024 lr0.01 wlr3e-06 | moby.txt top1 96.14 -> 96.73 KL 0.00601 -> 0.00322 | wikitext.txt top1 94.81 -> 96.22 KL 0.01255 -> 0.00620 | runs/fd_w3e6.pt
+l32768_128_taf3_128_taf3_128.log:RESULT | Qwen3.5-0.8B-HF | taf3_128/taf3_128 r128 s4 | 19.9% | PTQ | moby.txt top1 96.65 KL 0.00352 | wikitext.txt top1 96.57 KL 0.00570
+l32768_256_taf3_128_taf3_128.log:RESULT | Qwen3.5-0.8B-HF | taf3_128/taf3_128 r256 s4 | 20.2% | PTQ | moby.txt top1 96.84 KL 0.00306 | wikitext.txt top1 96.93 KL 0.00465
+l32768_256_tal3_128_tal3_128.log:RESULT | Qwen3.5-0.8B-HF | tal3_128/tal3_128 r256 s4 | 20.2% | PTQ | moby.txt top1 96.72 KL 0.00323 | wikitext.txt top1 97.05 KL 0.00490
+l32768_64_lm3_16_lm4.log:RESULT | Qwen3.5-0.8B-HF | lm3_16/lm4 r64 s4 | 24.4% | PTQ | moby.txt top1 96.38 KL 0.00406 | wikitext.txt top1 95.96 KL 0.00791
+l32768_64_taf3_64_taf3_64.log:RESULT | Qwen3.5-0.8B-HF | taf3_64/taf3_64 r64 s4 | 20.5% | PTQ | moby.txt top1 96.84 KL 0.00315 | wikitext.txt top1 96.73 KL 0.00503
+l8192_64_taf3_128_taf3_128.log:RESULT | Qwen3.5-0.8B-HF | taf3_128/taf3_128 r64 s4 | 20.2% | PTQ | moby.txt top1 97.16 KL 0.00331 | wikitext.txt top1 96.33 KL 0.00689
+l8192_64_tal3_128_tal3_128.log:RESULT | Qwen3.5-0.8B-HF | tal3_128/tal3_128 r64 s4 | 20.2% | PTQ | moby.txt top1 96.83 KL 0.00377 | wikitext.txt top1 96.14 KL 0.00716
+p_1fc495.log:RESULT | Qwen3.5-0.8B-HF | taf3_128/taf3_128 r64 s4 | 20.2% | PTQ | moby.txt top1 97.05 KL 0.00326 | wikitext.txt top1 96.26 KL 0.00673
+p_5dfb16.log:RESULT | Qwen3.5-0.8B-HF | taf3_64/taf3_64 r64 s4 | 21.0% | PTQ | moby.txt top1 97.38 KL 0.00252 | wikitext.txt top1 96.80 KL 0.00505
+p_6a365f.log:RESULT | Qwen3.5-0.8B-HF | taf3_128/taf3_64 r64 s4 | 20.6% | PTQ | moby.txt top1 97.18 KL 0.00296 | wikitext.txt top1 96.49 KL 0.00593
+p_b0b0f6.log:RESULT | Qwen3.5-0.8B-HF | ta2_128:ta3_128:ta3_128:ta3_128:ta3_128:ta3_128/ta2_128:ta3_128:ta2_128:ta3_128:ta3_128:ta3_128 r64 s4 | 19.4% | PTQ | moby.txt top1 95.77 KL 0.00579 | wikitext.txt top1 94.96 KL 0.01155
+p_bf27f9.log:RESULT | Qwen3.5-0.8B-HF | taf3_64/taf3_128 r64 s4 | 20.6% | PTQ | moby.txt top1 97.23 KL 0.00286 | wikitext.txt top1 96.48 KL 0.00555
+p_d1af2e.log:RESULT | Qwen3.5-0.8B-HF | taf3_128:taf3_128:taf3_128:taf3_64:taf3_64:taf3_128/taf3_128:taf3_128:taf3_128:taf3_64:taf3_64:taf3_128 r64 s4 | 20.5% | PTQ | moby.txt top1 97.17 KL 0.00294 | wikitext.txt top1 96.50 KL 0.00575
+p_nta3_128_nta3_128.log:RESULT | Qwen3.5-0.8B-HF | nta3_128/nta3_128 r64 s4 | 21.2% | PTQ | moby.txt top1 96.78 KL 0.00392 | wikitext.txt top1 95.75 KL 0.00868
+p_ntlm3_ntlm3.log:RESULT | Qwen3.5-0.8B-HF | ntlm3/ntlm3 r64 s4 | 21.2% | PTQ | moby.txt top1 96.64 KL 0.00427 | wikitext.txt top1 95.39 KL 0.00929
+p_ta2_128_tlm3.log:RESULT | Qwen3.5-0.8B-HF | ta2_128/tlm3 r64 s4 | 17.9% | PTQ | moby.txt top1 93.06 KL 0.01560 | wikitext.txt top1 92.03 KL 0.03060
+p_ta2_64_lm3.log:RESULT | Qwen3.5-0.8B-HF | ta2_64/lm3 r64 s4 | 18.6% | PTQ | moby.txt top1 93.93 KL 0.01427 | wikitext.txt top1 92.20 KL 0.02852
+p_ta2_64_ta3_128.log:RESULT | Qwen3.5-0.8B-HF | ta2_64/ta3_128 r64 s4 | 18.6% | PTQ | moby.txt top1 94.26 KL 0.01135 | wikitext.txt top1 93.04 KL 0.02354
+p_ta2_64_tlm3.log:RESULT | Qwen3.5-0.8B-HF | ta2_64/tlm3 r64 s4 | 18.6% | PTQ | moby.txt top1 93.99 KL 0.01212 | wikitext.txt top1 92.86 KL 0.02443
+p_ta3_128_ta3_128.log:RESULT | Qwen3.5-0.8B-HF | ta3_128/ta3_128 r64 s4 | 21.0% | PTQ | moby.txt top1 96.99 KL 0.00339 | wikitext.txt top1 96.37 KL 0.00661
+p_ta3_64_ta3_64.log:RESULT | Qwen3.5-0.8B-HF | ta3_64/ta3_64 r64 s4 | 22.5% | PTQ | moby.txt top1 97.43 KL 0.00259 | wikitext.txt top1 96.76 KL 0.00498
+p_tlm2_64_lm3.log:RESULT | Qwen3.5-0.8B-HF | tlm2_64/lm3 r64 s4 | 17.5% | PTQ | moby.txt top1 91.93 KL 0.02487 | wikitext.txt top1 89.53 KL 0.06004
+p_tlm2_lm3.log:RESULT | Qwen3.5-0.8B-HF | tlm2/lm3 r64 s4 | 17.9% | PTQ | moby.txt top1 92.36 KL 0.02263 | wikitext.txt top1 89.98 KL 0.05174
+p_tlm2_lm4.log:RESULT | Qwen3.5-0.8B-HF | tlm2/lm4 r64 s4 | 21.0% | PTQ | moby.txt top1 93.05 KL 0.01814 | wikitext.txt top1 90.78 KL 0.04318
+p_tlm3_128_tlm3_128.log:RESULT | Qwen3.5-0.8B-HF | tlm3_128/tlm3_128 r64 s4 | 19.8% | PTQ | moby.txt top1 95.43 KL 0.00694 | wikitext.txt top1 94.57 KL 0.01492
+p_tlm3_lm3.log:RESULT | Qwen3.5-0.8B-HF | tlm3/lm3 r64 s4 | 21.0% | PTQ | moby.txt top1 96.19 KL 0.00675 | wikitext.txt top1 94.56 KL 0.01446
+p_tlm3_tlm3.log:RESULT | Qwen3.5-0.8B-HF | tlm3/tlm3 r64 s4 | 21.0% | PTQ | moby.txt top1 96.14 KL 0.00471 | wikitext.txt top1 95.59 KL 0.00970
+pw_128.log:RESULT | Qwen3.5-0.8B-HF | taf3_128/taf3_128 r128 s4 | 20.8% | PTQ | moby.txt top1 97.33 KL 0.00277 | wikitext.txt top1 96.71 KL 0.00581
+pw_256.log:RESULT | Qwen3.5-0.8B-HF | taf3_128/taf3_128 r256 s4 | 22.1% | PTQ | moby.txt top1 97.55 KL 0.00239 | wikitext.txt top1 96.98 KL 0.00469
+qm_w3e6.log:RESULT | Qwen3.5-0.8B-HF | ta2_128:ta3_128:ta3_128:ta3_128:ta3_128:ta3_128/ta2_128:ta3_128:ta2_128:ta3_128:ta3_128:ta3_128 r64 s4 | 19.4% | q,k,v,o r0 | 300x8x1024 lr0.01 wlr3e-06 | moby.txt top1 95.99 -> 96.18 KL 0.00569 -> 0.00519 | wikitext.txt top1 95.24 -> 95.23 KL 0.01129 -> 0.01123 | runs/qm_w3e6.pt
+s_k0.log:RESULT | Qwen3.5-0.8B-HF | ta2_128:ta3_128:ta3_128:ta3_128:ta3_128:ta3_128/ta3_128 r64 s4 | 20.5% | PTQ | moby.txt top1 96.72 KL 0.00414 | wikitext.txt top1 95.62 KL 0.00787
+s_k1.log:RESULT | Qwen3.5-0.8B-HF | ta3_128:ta2_128:ta3_128:ta3_128:ta3_128:ta3_128/ta3_128 r64 s4 | 20.5% | PTQ | moby.txt top1 96.36 KL 0.00483 | wikitext.txt top1 95.57 KL 0.00907
+s_k2.log:RESULT | Qwen3.5-0.8B-HF | ta3_128:ta3_128:ta2_128:ta3_128:ta3_128:ta3_128/ta3_128 r64 s4 | 20.5% | PTQ | moby.txt top1 96.46 KL 0.00493 | wikitext.txt top1 95.29 KL 0.00992
+s_k3.log:RESULT | Qwen3.5-0.8B-HF | ta3_128:ta3_128:ta3_128:ta2_128:ta3_128:ta3_128/ta3_128 r64 s4 | 20.5% | PTQ | moby.txt top1 96.17 KL 0.00568 | wikitext.txt top1 95.03 KL 0.01209
+s_k4.log:RESULT | Qwen3.5-0.8B-HF | ta3_128:ta3_128:ta3_128:ta3_128:ta2_128:ta3_128/ta3_128 r64 s4 | 20.5% | PTQ | moby.txt top1 96.08 KL 0.00628 | wikitext.txt top1 94.78 KL 0.01423
+s_k5.log:RESULT | Qwen3.5-0.8B-HF | ta3_128:ta3_128:ta3_128:ta3_128:ta3_128:ta2_128/ta3_128 r64 s4 | 20.5% | PTQ | moby.txt top1 96.26 KL 0.00549 | wikitext.txt top1 95.40 KL 0.01046
+s_v0.log:RESULT | Qwen3.5-0.8B-HF | ta3_128/ta2_128:ta3_128:ta3_128:ta3_128:ta3_128:ta3_128 r64 s4 | 20.5% | PTQ | moby.txt top1 96.67 KL 0.00414 | wikitext.txt top1 95.85 KL 0.00795
+s_v1.log:RESULT | Qwen3.5-0.8B-HF | ta3_128/ta3_128:ta2_128:ta3_128:ta3_128:ta3_128:ta3_128 r64 s4 | 20.5% | PTQ | moby.txt top1 96.61 KL 0.00407 | wikitext.txt top1 95.71 KL 0.00856
+s_v2.log:RESULT | Qwen3.5-0.8B-HF | ta3_128/ta3_128:ta3_128:ta2_128:ta3_128:ta3_128:ta3_128 r64 s4 | 20.5% | PTQ | moby.txt top1 96.80 KL 0.00379 | wikitext.txt top1 95.89 KL 0.00837
+s_v3.log:RESULT | Qwen3.5-0.8B-HF | ta3_128/ta3_128:ta3_128:ta3_128:ta2_128:ta3_128:ta3_128 r64 s4 | 20.5% | PTQ | moby.txt top1 94.98 KL 0.00723 | wikitext.txt top1 95.57 KL 0.00994
+s_v4.log:RESULT | Qwen3.5-0.8B-HF | ta3_128/ta3_128:ta3_128:ta3_128:ta3_128:ta2_128:ta3_128 r64 s4 | 20.5% | PTQ | moby.txt top1 95.85 KL 0.00782 | wikitext.txt top1 95.00 KL 0.01492
+s_v5.log:RESULT | Qwen3.5-0.8B-HF | ta3_128/ta3_128:ta3_128:ta3_128:ta3_128:ta3_128:ta2_128 r64 s4 | 20.5% | PTQ | moby.txt top1 96.55 KL 0.00466 | wikitext.txt top1 95.71 KL 0.00898
+w3_new2b.log:RESULT | Qwen3.5-2B-HF | taf3_128/taf3_128 r256 s4 | 20.2% | PTQ | moby.txt top1 97.03 KL 0.00293 | wikitext.txt top1 97.25 KL 0.00380
+w3_new.log:RESULT | Qwen3.5-0.8B-HF | taf3_128/taf3_128 r256 s4 | 20.2% | PTQ | moby.txt top1 96.74 KL 0.00343 | wikitext.txt top1 96.79 KL 0.00485
+w3_old2b.log:RESULT | Qwen3.5-2B-kvsmooth-HF | lm3_16/lm4 r64 s4 | 24.4% | PTQ | moby.txt top1 96.92 KL 0.00308 | wikitext.txt top1 96.89 KL 0.00445
+w3_old.log:RESULT | Qwen3.5-0.8B-kvsmooth-HF | lm3:lm3:lm3_16:lm4:lm4:lm3_16/lm4_64 r64 s4 | 24.5% | PTQ | moby.txt top1 96.94 KL 0.00268 | wikitext.txt top1 96.67 KL 0.00440
+lr3_lm3_16_lm3.log:RESULT | Qwen3.5-0.8B-HF | lm3_16/lm3 r64 s4 | 21.7% |  r16 | 300x8x1024 lr0.03 | moby.txt top1 95.99 -> 96.84 KL 0.00675 -> 0.00353 | wikitext.txt top1 94.98 -> 95.96 KL 0.01376 -> 0.00799 | runs/it/lr3_lm3_16_lm3.pt
+mix_a900.log:RESULT | Qwen3.5-0.8B-HF | lm3:lm3:lm3_16:lm4:lm4:lm3_16/lm3 r64 s4 | 22.3% |  r16 | 900x8x1024 lr0.01 | moby.txt top1 96.27 -> 97.15 KL 0.00584 -> 0.00289 | wikitext.txt top1 95.17 -> 96.39 KL 0.01176 -> 0.00588 | runs/it/mix_a900.pt
+mix_a.log:RESULT | Qwen3.5-0.8B-HF | lm3:lm3:lm3_16:lm4:lm4:lm3_16/lm3 r64 s4 | 22.3% |  r16 | 300x8x1024 lr0.01 | moby.txt top1 96.16 -> 96.97 KL 0.00584 -> 0.00295 | wikitext.txt top1 95.17 -> 96.52 KL 0.01176 -> 0.00592 | runs/it/mix_a.pt
+mix_b.log:RESULT | Qwen3.5-0.8B-HF | lm3:lm3:lm3:lm4:lm4:lm3/lm3 r64 s4 | 22.0% |  r16 | 300x8x1024 lr0.01 | moby.txt top1 96.00 -> 96.96 KL 0.00597 -> 0.00312 | wikitext.txt top1 94.92 -> 96.36 KL 0.01267 -> 0.00625 | runs/it/mix_b.pt
+mix_c.log:RESULT | Qwen3.5-0.8B-HF | lm3/lm3:lm3:lm3:lm4:lm4:lm3 r64 s4 | 22.0% |  r16 | 300x8x1024 lr0.01 | moby.txt top1 95.78 -> 96.62 KL 0.00700 -> 0.00372 | wikitext.txt top1 94.66 -> 95.76 KL 0.01488 -> 0.00858 | runs/it/mix_c.pt
+p_lm2_16_lm3_16.log:RESULT | Qwen3.5-2B-HF | lm2_16/lm3_16 r64 s4 | 19.4% | PTQ | moby.txt top1 91.04 KL 0.02733 | wikitext.txt top1 90.43 KL 0.04235
+p_lm2_16_lm3.log:RESULT | Qwen3.5-2B-HF | lm2_16/lm3 r64 s4 | 18.6% | PTQ | moby.txt top1 90.94 KL 0.02828 | wikitext.txt top1 90.26 KL 0.04551
+p_lm2_16_lm4.log:RESULT | Qwen3.5-2B-HF | lm2_16/lm4 r64 s4 | 21.7% | PTQ | moby.txt top1 91.15 KL 0.02592 | wikitext.txt top1 90.76 KL 0.03957
+p_lm2_lm4.log:RESULT | Qwen3.5-2B-HF | lm2/lm4 r64 s4 | 21.0% | PTQ | moby.txt top1 87.52 KL 0.05559 | wikitext.txt top1 86.47 KL 0.08174
+p_lm3_16_lm3.log:RESULT | Qwen3.5-2B-HF | lm3_16/lm3 r64 s4 | 21.7% | PTQ | moby.txt top1 96.45 KL 0.00439 | wikitext.txt top1 96.17 KL 0.00762
+p_lm3_lm3.log:RESULT | Qwen3.5-2B-HF | lm3/lm3 r64 s4 | 21.0% | PTQ | moby.txt top1 96.14 KL 0.00536 | wikitext.txt top1 95.70 KL 0.00929
+s900_lm3_16_lm3.log:RESULT | Qwen3.5-0.8B-HF | lm3_16/lm3 r64 s4 | 21.7% |  r16 | 900x8x1024 lr0.01 | moby.txt top1 95.97 -> 96.95 KL 0.00676 -> 0.00353 | wikitext.txt top1 94.70 -> 96.15 KL 0.01419 -> 0.00794 | runs/it/s900_lm3_16_lm3.pt
+sk0.log:RESULT | Qwen3.5-2B-HF | lm4:lm3_16:lm3_16:lm3_16:lm3_16:lm3_16/lm3 r64 s4 | 22.1% | PTQ | moby.txt top1 96.84 KL 0.00419 | wikitext.txt top1 96.12 KL 0.00764
+sk1.log:RESULT | Qwen3.5-2B-HF | lm3_16:lm4:lm3_16:lm3_16:lm3_16:lm3_16/lm3 r64 s4 | 22.1% | PTQ | moby.txt top1 96.65 KL 0.00421 | wikitext.txt top1 96.17 KL 0.00743
+sk2.log:RESULT | Qwen3.5-2B-HF | lm3_16:lm3_16:lm4:lm3_16:lm3_16:lm3_16/lm3 r64 s4 | 22.1% | PTQ | moby.txt top1 96.64 KL 0.00417 | wikitext.txt top1 96.18 KL 0.00715
+s_lm3_16_lm3.log:RESULT | Qwen3.5-0.8B-HF | lm3_16/lm3 r64 s4 | 21.7% |  r16 | 300x8x1024 lr0.01 | moby.txt top1 95.97 -> 96.87 KL 0.00676 -> 0.00362 | wikitext.txt top1 94.70 -> 95.81 KL 0.01419 -> 0.00796 | runs/it/s_lm3_16_lm3.pt
+s_lm3_lm3.log:RESULT | Qwen3.5-0.8B-HF | lm3/lm3 r64 s4 | 21.0% |  r16 | 300x8x1024 lr0.01 | moby.txt top1 95.49 -> 96.51 KL 0.00775 -> 0.00421 | wikitext.txt top1 94.41 -> 95.74 KL 0.01659 -> 0.00918 | runs/it/s_lm3_lm3.pt
+sv0.log:RESULT | Qwen3.5-2B-HF | lm3_16/lm4:lm3:lm3:lm3:lm3:lm3 r64 s4 | 22.3% | PTQ | moby.txt top1 96.75 KL 0.00414 | wikitext.txt top1 96.31 KL 0.00756
+sv1.log:RESULT | Qwen3.5-2B-HF | lm3_16/lm3:lm4:lm3:lm3:lm3:lm3 r64 s4 | 22.3% | PTQ | moby.txt top1 96.65 KL 0.00422 | wikitext.txt top1 96.40 KL 0.00724
+sv2.log:RESULT | Qwen3.5-2B-HF | lm3_16/lm3:lm3:lm4:lm3:lm3:lm3 r64 s4 | 22.3% | PTQ | moby.txt top1 96.58 KL 0.00429 | wikitext.txt top1 96.18 KL 0.00732
+sv3.log:RESULT | Qwen3.5-2B-HF | lm3_16/lm3:lm3:lm3:lm4:lm3:lm3 r64 s4 | 22.3% | PTQ | moby.txt top1 96.56 KL 0.00424 | wikitext.txt top1 96.17 KL 0.00723

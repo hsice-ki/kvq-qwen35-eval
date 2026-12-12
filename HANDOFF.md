@@ -30,6 +30,20 @@ training. Weight QAT (full-rank deltas) and learning-rate / step changes add not
 help per-channel formats (a per-channel scale cancels inside a per-channel block). Cross-layer sharing was already
 ruled out (results/train_share*.log: one shared pair costs about 7 points even after training).
 
+Long-context check (32768 tokens, 3 windows each of moby and wikitext; size at 32768 tokens):
+
+| model | config | training | size | moby / wikitext top-1 |
+|---|---|---|---|---|
+| 0.8B | taf3_128/taf3_128 r256 s4 | none | 20.2% | 96.74 / 96.79 |
+| 0.8B | kvsmooth model, lm3:lm3:lm3_16:lm4:lm4:lm3_16/lm4_64 r64 s4 (old best) | --smooth | 24.5% | 96.94 / 96.67 |
+| **2B** | **taf3_128/taf3_128 r256 s4** | **none** | **20.2%** | **97.03 / 97.25** |
+| 2B | kvsmooth model, lm3_16/lm4 r64 s4 (old best) | --smooth | 24.4% | 96.92 / 96.89 |
+
+QAT on a 2-bit mix (ta2 on K0, V0, V2) with full-rank deltas: 95.99 / 95.24 -> 96.18 / 95.23 (nothing).
+Asymmetric Lloyd-Max levels (tal) are no better than uniform (taf). All RESULT lines: results/perchannel/results.txt.
+Next: a real packed runtime for taf (needs grouping 128 tokens before quantizing, which the bf16 window covers),
+task accuracy (kvs_mc.py) for 2B taf3_128 r256, more windows to shrink the noise (about ±0.2 top-1).
+
 New code: `kvq_eval.py` formats tlm<b>[_blk], ta<b>_<blk> (bf16 min/step), taf<b>_<blk> (FP8 min/step),
 n<fmt> (per-token FP8 pre-scale, hurts ta); `kvq_qat.py --rank 0` full-rank deltas, `--wlr`, adapters attached
 before KVShare (v_proj adapters used to skip the V quantizer), Smooth.fold scales v/o adapters too.

@@ -250,6 +250,20 @@ def fq_asym(x, bits, block=32, dt=torch.bfloat16):
     return out.reshape(x.shape).to(x.dtype)
 
 
+def fq_asym_lm(x, bits, block=32):
+    """Like fq_asym with FP8 minimum and range, but the 2^bits levels are the Gaussian Lloyd-Max codebook
+    stretched so its end codewords sit on the block's minimum and maximum (denser in the middle)."""
+    _, c, _ = _tq_consts(256, bits, x.device)
+    cn = (c - c[0]) / (c[-1] - c[0])
+    mids = (cn[1:] + cn[:-1]) / 2
+    xb = _blocks(x, block)
+    lo = xb.amin(-1, keepdim=True).clamp(-448, 448).to(torch.float8_e4m3fn).float()
+    r = (xb.amax(-1, keepdim=True) - lo).clamp(max=448).to(torch.float8_e4m3fn).float()
+    safe = torch.where(r > 0, r, torch.ones_like(r))
+    out = cn[torch.bucketize(((xb - lo) / safe).clamp(0, 1), mids)] * safe + lo
+    return torch.where(r > 0, out, lo.expand_as(xb)).reshape(x.shape).to(x.dtype)
+
+
 def along_tokens(f, block):
     """Run block format f along the token axis (one block = `block` tokens of one channel) instead of along
     channels: K [B,H,T,D] and V [B,T,H*D] as the hooks pass them; a 2-D input is [tokens, channels].
@@ -286,6 +300,8 @@ for _bits in (2, 3, 4):  # "tlm<b>[_blk]" / "ta<b>_<blk>": per channel, blocks a
         FORMATS[f"taf{_bits}_{_blk}"] = along_tokens(
             (lambda b, k: lambda x: fq_asym(x, b, k, torch.float8_e4m3fn))(_bits, _blk), _blk)
         BITS[f"taf{_bits}_{_blk}"] = _bits + 16 / _blk
+        FORMATS[f"tal{_bits}_{_blk}"] = along_tokens((lambda b, k: lambda x: fq_asym_lm(x, b, k))(_bits, _blk), _blk)
+        BITS[f"tal{_bits}_{_blk}"] = _bits + 16 / _blk
         for _t in (_n, f"ta{_bits}_{_blk}"):  # "n<fmt>": per-token FP8 scale first
             FORMATS["n" + _t] = token_scaled(FORMATS[_t])
             BITS["n" + _t] = BITS[_t] + 8 / 256
@@ -453,7 +469,7 @@ def selftest():
         # exempt: jit* add random noise; s4h* on this 2-D test input keep the first 4 *columns* (the sink axis is
         # tokens only for 3-D/4-D K/V), which the Hadamard then mixes, so a second pass differs; tq*/lm* store a new
         # norm / fp8 scale on the second pass (hlm*: after the rotation)
-        if not idem and name not in ("none", "nvfp4g") and not name.startswith(("s4h", "jit", "tq", "lm", "hlm", "tlm", "ta", "ntlm", "nta", "taf")):
+        if not idem and name not in ("none", "nvfp4g") and not name.startswith(("s4h", "jit", "tq", "lm", "hlm", "tlm", "ta", "ntlm", "nta", "taf", "tal")):
             print("not idempotent:", name)
             ok = False
     zero = torch.zeros(4, 256)  # one head: every block size (16, 32, 64, 256) divides it

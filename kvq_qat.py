@@ -98,8 +98,9 @@ class Window:
             return f(x)
         return g
 
-    def mask(self, T, device):
-        t = torch.arange(T, device=device)[:, None]
+    def mask(self, T, device, t0=0):
+        """Rows for queries t0..T-1 over keys 0..T-1, as [far | near]."""
+        t = torch.arange(t0, T, device=device)[:, None]
         j = torch.arange(T, device=device)[None, :]
         near = (j <= t) & ((j > t - self.recent) | (j < self.sink))
         far = (j <= t) & ~near
@@ -109,11 +110,14 @@ class Window:
         o = self.kv.ordinal[module.layer_idx]
         kf = self.full[(o, 4)]
         B, H, T, D = kf.shape
-        vf = self.full[(o, 3)].view(B, T, H, D).transpose(1, 2)
-        out = torch.nn.functional.scaled_dot_product_attention(
-            q, torch.cat([k, kf], 2), torch.cat([v, vf.to(v.dtype)], 2), attn_mask=self.mask(T, q.device),
-            scale=scaling, enable_gqa=True)
-        return out.transpose(1, 2).contiguous(), None
+        vf = self.full[(o, 3)].view(B, T, H, D).transpose(1, 2).to(v.dtype)
+        outs, c = [], 2048  # query chunks: the [T, 2T] mask and scores do not fit at long context
+        for t0 in range(0, T, c):
+            e = min(T, t0 + c)  # causal: queries < e only see keys < e
+            outs.append(torch.nn.functional.scaled_dot_product_attention(
+                q[:, :, t0:e], torch.cat([k[:, :, :e], kf[:, :, :e]], 2), torch.cat([v[:, :, :e], vf[:, :, :e]], 2),
+                attn_mask=self.mask(e, q.device, t0), scale=scaling, enable_gqa=True))
+        return torch.cat(outs, 2).transpose(1, 2).contiguous(), None
 
     def size(self, base, T):
         w = min(self.recent + self.sink, T) / T
@@ -310,6 +314,7 @@ def selftest():
     ok &= torch.equal((far | near).int(), torch.tril(torch.ones(6, 6, dtype=torch.int)))  # causal, every key once
     ok &= not bool((far & near).any())
     ok &= near[5].tolist() == [True, False, False, False, True, True] and far[5].tolist() == [False, True, True, True, False, False]
+    ok &= torch.equal(w.mask(6, "cpu", 4), m[4:])  # query-chunk rows match the full mask
     # Smooth: with random scales, (a) the quantized model with the wrapper equals the folded model with the plain
     # format, and (b) folding leaves the unquantized model unchanged. Tiny random Qwen3.5, fp32, CPU.
     try:
