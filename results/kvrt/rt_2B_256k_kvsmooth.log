@@ -1,0 +1,19 @@
+<frozen site>:101: RuntimeWarning: Unexpected value in sys.prefix, expected /home/gpu-server/Desktop/kvq/venv, got /home/gpu-server/Desktop/kvq_pf/../kvq/venv
+<frozen site>:101: RuntimeWarning: Unexpected value in sys.exec_prefix, expected /home/gpu-server/Desktop/kvq/venv, got /home/gpu-server/Desktop/kvq_pf/../kvq/venv
+Loading weights:   0%|          | 0/320 [00:00<?, ?it/s]Loading weights: 100%|██████████| 320/320 [00:00<00:00, 4372.01it/s]
+[transformers] Token indices sequence length is longer than the specified maximum sequence length for this model (315943 > 262144). Running this sequence through the model will result in indexing errors
+/home/gpu-server/Desktop/kvq/venv/lib/python3.14/site-packages/triton/knobs.py:504: UserWarning: TRITON_DEFAULT_FP_FUSION is unset: defaulting to FP fusion ENABLED for backward compatibility in Triton 3.9. The default will change to DISABLED in Triton 3.10; set TRITON_DEFAULT_FP_FUSION=1 to keep fusion enabled or =0 to adopt the new default early and silence this warning.
+  warn_once(FP_FUSION_DEFAULT_WARNING)
+model /home/gpu-server/Desktop/models/Qwen3.5-2B-kvsmooth-HF  weights 3589 MiB  fmt lm3_16/lm4 r64 s4 evict 16
+
+Accuracy vs bf16 cache: prefill 260000 tokens in chunks of 512, then 64 teacher-forced decode steps
+  packed  top-1 agreement 96.88%   KL 0.00543   decode 455.0 ms/token (bf16 57.4)
+  fused   top-1 agreement 96.88%   KL 0.00564   decode 58.2 ms/token (bf16 57.4)
+
+Memory (MiB above the weights; steady = after prefill, prefill peak and decode peak include temporaries)
+    ctx    cache  KV stored   steady prefill pk  decode pk  decode ms/tok  prefill s
+ 260000     bf16     3047.1   3066.2     5485.7     3320.3           56.0     254.46
+ 260000   packed      745.0    764.3     3696.2     3133.0          454.8     353.14
+ 260000    fused      745.0    764.3     1029.3      773.5           57.6     359.08
+        packed saving      75.6%    75.1%      32.6%       5.6%
+        fused saving      75.6%    75.1%      81.2%      76.7%
