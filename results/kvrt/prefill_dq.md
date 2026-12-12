@@ -51,3 +51,7 @@ Prefill in chunks of 512, then 64 decode steps, RTX 3060. Logs: `rt_2B_256k_pref
 | kvsmooth lm3_16/lm4 r64 | 255.2 / **204.4** (359.1) | 5485.7 -> 1029.3 (1029.3) | 96.88% / 0.00539 (96.88% / 0.00564) |
 
 At maximum context the fused prefill is now 20% faster than bf16 for both formats. The prefill peak is unchanged, and accuracy is the same or slightly better (64 decode steps, so one token is 1.6 points of top-1).
+
+## 0.8B at 64k (RTX 3050, `rt_08B_prefill_dq.log`)
+
+taf3_128 r256: prefill 22.57 s fused against 27.04 s bf16. Prefill peak is 1408.5 -> 243.0 MiB, decode peak 851.5 -> 184.0 MiB. Fused top-1 is 98.05% with KL 0.00168, against unfused 97.66% and 0.00172.
