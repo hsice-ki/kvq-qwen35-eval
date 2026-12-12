@@ -238,6 +238,7 @@ def _prefill_attn(Q, SK, SV, BK, BV, OUT, ACC, ML, ns, scap, nb, bcap, sn, wn, n
 
 
 SEG = 4096     # packed tokens dequantized per prefill segment
+DQ_BT = 32     # tokens per program of _dq_seg
 
 
 def fused_prefill(q, layer, scale, BM=64, BT=32, warps=4, stages=1, seg=SEG):
@@ -269,9 +270,9 @@ def fused_prefill(q, layer, scale, BM=64, BT=32, warps=4, stages=1, seg=SEG):
         t0 = i * seg
         ns = min(seg, nf - t0) if nf else 0
         if ns:
-            _dq_seg[(H, triton.cdiv(ns, 32))](layer.kq, layer.ks, layer.vq, layer.vs, _cb(kb, dev), _cb(vb, dev),
+            _dq_seg[(H, triton.cdiv(ns, DQ_BT))](layer.kq, layer.ks, layer.vq, layer.vs, _cb(kb, dev), _cb(vb, dev),
                                               sk, sv, t0, ns, layer.cap, scap, D=D, KBITS=kb, KBLK=kblk, VBITS=vb,
-                                              VBLK=vblk, KASYM=kasym, VASYM=vasym, BT=32, num_warps=4)
+                                              VBLK=vblk, KASYM=kasym, VASYM=vasym, BT=DQ_BT, num_warps=4)
         _prefill_attn[grid](qf, sk, sv, layer.bk, layer.bv, out, acc, ml, ns, scap, layer.sn + layer.wn,
                             layer.bk.shape[2], layer.sn, layer.wn, layer.n, C, scale, G=G, D=D, FIRST=i == 0,
                             LAST=i == max(nseg, 1) - 1, BM=BM, BT=BT, num_warps=warps, num_stages=stages)

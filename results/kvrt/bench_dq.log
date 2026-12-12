@@ -1,0 +1,3 @@
+# bench_dq.py output on gpu-server, RTX 3060 (kernel time per 512-token chunk at 64k, 2B shapes)
+taf3_128/taf3_128 nf=65152: SDPA 27.83 ms, old 40.42 ms, seg2048 26.37 ms (+10.0 MiB, diff 1.2e-04), seg4096 25.67 ms (+14.0 MiB, diff 1.2e-04), seg8192 25.31 ms (+22.0 MiB, diff 1.2e-04), seg16384 25.14 ms (+38.0 MiB, diff 1.2e-04)
+lm3_16/lm4 nf=65276: SDPA 27.70 ms, old 50.83 ms, seg2048 26.95 ms (+11.0 MiB, diff 1.2e-04), seg4096 25.66 ms (+14.0 MiB, diff 1.2e-04), seg8192 25.35 ms (+23.0 MiB, diff 1.2e-04), seg16384 25.18 ms (+38.0 MiB, diff 1.2e-04)

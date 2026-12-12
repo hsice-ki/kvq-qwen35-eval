@@ -19,8 +19,6 @@ Best configs found (ms per layer per chunk):
 | lm3_16 / taf4_128 | 65152 | 50.4 | **43.5** | 51.2 |
 
 New defaults: BM64 BT32 one stage, 8 warps when both formats are lm, 4 when either is taf (-5% to -17% kernel time).
-
-Superseded by #102 (`prefill_dq.md`): the kernel no longer dequantizes per query tile, and uses BM64 BT32 4 warps for all formats.
 For reference, stock transformers on a bf16 cache (repeat_kv + masked SDPA) takes 4.2 / 16.1 / 31.8 ms at
 8192 / 32768 / 65536 tokens for the same shape; the packed kernel also has to dequantize every tile.
 Base-2 softmax (exp2) made no measurable difference at the tuned config and was left out.
@@ -33,3 +31,5 @@ End to end (2B, taf3_128 r256, `kvrt.py --fused`, prefill seconds, bf16 / unfuse
 | 65536 | 24.44 / 32.96 / 30.69 | 24.52 / 32.90 / 27.47 |
 
 Memory and accuracy are unchanged (prefill peak 244.2 MiB at 65536; top-1 98.44% KL 0.00274 vs bf16).
+
+Superseded by #102 (`prefill_dq.md`): the kernel no longer dequantizes per query tile, and uses BM64 BT32 4 warps for all formats.

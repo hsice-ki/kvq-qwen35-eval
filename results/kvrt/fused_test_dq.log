@@ -1,0 +1,41 @@
+# kvrt_fused.py self-test, RTX 3050 (gpu-server), review revision with DQ_BT
+lm3/lm4 n=   40 packed=    0 max|fused-ref|=6.89e-03 ok
+lm3/lm4 n=  300 packed=  232 max|fused-ref|=6.63e-03 ok
+lm3/lm4 n= 5000 packed= 4924 max|fused-ref|=3.90e-03 ok
+lm3_16/lm4_64 n=   40 packed=    0 max|fused-ref|=5.76e-03 ok
+lm3_16/lm4_64 n=  300 packed=  232 max|fused-ref|=3.98e-03 ok
+lm3_16/lm4_64 n= 5000 packed= 4924 max|fused-ref|=2.06e-03 ok
+lm4/lm3_16 n=   40 packed=    0 max|fused-ref|=7.70e-03 ok
+lm4/lm3_16 n=  300 packed=  232 max|fused-ref|=3.94e-03 ok
+lm4/lm3_16 n= 5000 packed= 4924 max|fused-ref|=2.10e-03 ok
+taf3_128/taf3_128 n=   40 packed=    0 max|fused-ref|=7.14e-03 ok
+taf3_128/taf3_128 n=  300 packed=  128 max|fused-ref|=5.71e-03 ok
+taf3_128/taf3_128 n= 5000 packed= 4864 max|fused-ref|=3.38e-03 ok
+taf3_64/lm4 n=   40 packed=    0 max|fused-ref|=6.46e-03 ok
+taf3_64/lm4 n=  300 packed=  192 max|fused-ref|=4.08e-03 ok
+taf3_64/lm4 n= 5000 packed= 4928 max|fused-ref|=2.02e-03 ok
+lm3_16/taf4_128 n=   40 packed=    0 max|fused-ref|=7.64e-03 ok
+lm3_16/taf4_128 n=  300 packed=  128 max|fused-ref|=4.08e-03 ok
+lm3_16/taf4_128 n= 5000 packed= 4864 max|fused-ref|=2.12e-03 ok
+prefill lm3_16/lm4 chunk= 512 n=  512 packed=  444 max|fused-ref|=9.43e-03 ok
+prefill lm3_16/lm4 chunk=   3 n=  515 packed=  444 max|fused-ref|=4.05e-03 ok
+prefill lm3_16/lm4 chunk= 512 n= 1027 packed=  959 max|fused-ref|=7.78e-03 ok
+prefill lm3_16/lm4 chunk= 700 n= 1727 packed= 1659 max|fused-ref|=7.41e-03 ok
+prefill lm3_16/lm4 chunk=  64 n= 1791 packed= 1723 max|fused-ref|=4.19e-03 ok
+prefill lm3_16/lm4 chunk=   1 n= 1792 packed= 1723 max|fused-ref|=3.62e-03 ok
+prefill lm3_16/lm4 chunk= 512 n= 2304 packed= 2236 max|fused-ref|=7.45e-03 ok
+prefill taf3_128/taf3_128 chunk= 512 n=  512 packed=  384 max|fused-ref|=9.26e-03 ok
+prefill taf3_128/taf3_128 chunk=   3 n=  515 packed=  384 max|fused-ref|=7.33e-03 ok
+prefill taf3_128/taf3_128 chunk= 512 n= 1027 packed=  896 max|fused-ref|=7.59e-03 ok
+prefill taf3_128/taf3_128 chunk= 700 n= 1727 packed= 1536 max|fused-ref|=7.71e-03 ok
+prefill taf3_128/taf3_128 chunk=  64 n= 1791 packed= 1664 max|fused-ref|=7.38e-03 ok
+prefill taf3_128/taf3_128 chunk=   1 n= 1792 packed= 1664 max|fused-ref|=2.21e-03 ok
+prefill taf3_128/taf3_128 chunk= 512 n= 2304 packed= 2176 max|fused-ref|=7.49e-03 ok
+prefill taf3_64/lm4 chunk= 512 n=  512 packed=  384 max|fused-ref|=9.11e-03 ok
+prefill taf3_64/lm4 chunk=   3 n=  515 packed=  384 max|fused-ref|=5.33e-03 ok
+prefill taf3_64/lm4 chunk= 512 n= 1027 packed=  896 max|fused-ref|=7.88e-03 ok
+prefill taf3_64/lm4 chunk= 700 n= 1727 packed= 1600 max|fused-ref|=7.75e-03 ok
+prefill taf3_64/lm4 chunk=  64 n= 1791 packed= 1664 max|fused-ref|=7.43e-03 ok
+prefill taf3_64/lm4 chunk=   1 n= 1792 packed= 1664 max|fused-ref|=2.22e-03 ok
+prefill taf3_64/lm4 chunk= 512 n= 2304 packed= 2176 max|fused-ref|=7.36e-03 ok
+FUSED TEST OK worst 9.43e-03
