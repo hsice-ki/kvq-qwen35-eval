@@ -31,3 +31,5 @@ End to end (2B, taf3_128 r256, `kvrt.py --fused`, prefill seconds, bf16 / unfuse
 | 65536 | 24.44 / 32.96 / 30.69 | 24.52 / 32.90 / 27.47 |
 
 Memory and accuracy are unchanged (prefill peak 244.2 MiB at 65536; top-1 98.44% KL 0.00274 vs bf16).
+
+Superseded by #102 (`prefill_dq.md`): the kernel no longer dequantizes per query tile, and uses BM64 BT32 4 warps for all formats.

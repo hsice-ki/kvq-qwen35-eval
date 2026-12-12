@@ -1,0 +1,7 @@
+P=8192 decode=1 chunk=64: unfused vs fused top-1 agreement 100.00%  KL 4.42e-04  max|dlogp| of top token 0.005
+P=8192 decode=1 chunk=512: unfused vs fused top-1 agreement 100.00%  KL 4.50e-04  max|dlogp| of top token 0.004
+P=32768 decode=1 chunk=512: unfused vs fused top-1 agreement 100.00%  KL 8.53e-04  max|dlogp| of top token 0.005
+P=8192 decode=256 chunk=512: unfused vs fused top-1 agreement 97.66%  KL 2.08e-03  max|dlogp| of top token 0.249
+NOISE bf16 cache sdpa vs eager, P=8192 decode=256 chunk=512: top-1 98.44%  KL 1.96e-03
+OLD vs NEW fused, P=8192 decode=256 chunk=64: top-1 96.88%  KL 1.85e-03
+OLD vs NEW fused, P=8192 decode=256 chunk=512: top-1 97.27%  KL 1.84e-03
