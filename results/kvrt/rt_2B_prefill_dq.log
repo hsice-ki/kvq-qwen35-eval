@@ -1,0 +1,29 @@
+<frozen site>:101: RuntimeWarning: Unexpected value in sys.prefix, expected /home/gpu-server/Desktop/kvq/venv, got /home/gpu-server/Desktop/kvq_dq/../kvq/venv
+<frozen site>:101: RuntimeWarning: Unexpected value in sys.exec_prefix, expected /home/gpu-server/Desktop/kvq/venv, got /home/gpu-server/Desktop/kvq_dq/../kvq/venv
+Loading weights:   0%|          | 0/320 [00:00<?, ?it/s]Loading weights: 100%|██████████| 320/320 [00:00<00:00, 4726.58it/s]
+[transformers] Token indices sequence length is longer than the specified maximum sequence length for this model (315943 > 262144). Running this sequence through the model will result in indexing errors
+/home/gpu-server/Desktop/kvq/venv/lib/python3.14/site-packages/triton/knobs.py:504: UserWarning: TRITON_DEFAULT_FP_FUSION is unset: defaulting to FP fusion ENABLED for backward compatibility in Triton 3.9. The default will change to DISABLED in Triton 3.10; set TRITON_DEFAULT_FP_FUSION=1 to keep fusion enabled or =0 to adopt the new default early and silence this warning.
+  warn_once(FP_FUSION_DEFAULT_WARNING)
+model /home/gpu-server/Desktop/models/Qwen3.5-2B-HF  weights 3589 MiB  fmt taf3_128/taf3_128 r256 s4 evict 16
+
+Accuracy vs bf16 cache: prefill 8192 tokens in chunks of 64, then 256 teacher-forced decode steps
+  packed  top-1 agreement 97.66%   KL 0.00269   decode 64.4 ms/token (bf16 53.9)
+  fused   top-1 agreement 96.48%   KL 0.00282   decode 54.2 ms/token (bf16 53.9)
+
+Memory (MiB above the weights; steady = after prefill, prefill peak and decode peak include temporaries)
+    ctx    cache  KV stored   steady prefill pk  decode pk  decode ms/tok  prefill s
+   8192     bf16       96.2    115.3      207.5      124.7           53.0       1.69
+   8192   packed       23.3     48.4      156.8      105.0           65.3       1.86
+   8192    fused       23.3     47.9       91.0       57.0           55.1       1.67
+        packed saving      75.8%    58.0%      24.4%      15.8%
+        fused saving      75.8%    58.5%      56.1%      54.2%
+  32768     bf16      384.2    403.3      724.0      435.5           53.5       9.11
+  32768   packed       79.6     99.1      483.3      329.9           91.2      11.30
+  32768    fused       79.6     98.9      153.2      108.0           55.6       8.41
+        packed saving      79.3%    75.4%      33.2%      24.3%
+        fused saving      79.3%    75.5%      78.8%      75.2%
+  65536     bf16      768.2    787.3     1412.5      851.5           53.7      24.42
+  65536   packed      154.6    173.9      926.0      634.6          160.6      32.94
+  65536    fused      154.6    173.9      244.2      183.0           55.9      21.77
+        packed saving      79.9%    77.9%      34.4%      25.5%
+        fused saving      79.9%    77.9%      82.7%      78.5%
