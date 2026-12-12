@@ -219,8 +219,12 @@ def _prefill_attn(Q, KQ, KS, VQ, VS, CBK, CBV, BK, BV, OUT, nf, cap, nb, bcap, s
              mask=rm[:, None])
 
 
-def fused_prefill(q, layer, scale, BM=32, BT=16):
-    """q [1, Hq, C, D] (the chunk just appended to `layer`) -> [1, C, Hq, D]. One launch per layer."""
+def fused_prefill(q, layer, scale, BM=64, BT=32, warps=None, stages=1):
+    """q [1, Hq, C, D] (the chunk just appended to `layer`) -> [1, C, Hq, D]. One launch per layer.
+    Tiles tuned on an RTX 3060 (2B shapes, chunk 512, 8k-64k packed): BM64 BT32 one stage; 8 warps when both
+    formats are lm, 4 when either is taf (results/kvrt/prefill_tiles.md). BM128 does not fit the 3060's shared memory."""
+    if warps is None:
+        warps = 4 if layer.kspec[2] or layer.vspec[2] else 8
     _, Hq, C, D = q.shape
     H = layer.bk.shape[1]
     G = Hq // H
@@ -237,7 +241,7 @@ def fused_prefill(q, layer, scale, BM=32, BT=16):
     _prefill_attn[(H, triton.cdiv(G * C, BM))](
         qf, kq, ks, vq, vs, _cb(kb, dev), _cb(vb, dev), layer.bk, layer.bv, out, layer.nf, layer.cap,
         layer.sn + layer.wn, layer.bk.shape[2], layer.sn, layer.wn, layer.n, C, scale, G=G, D=D, KBITS=kb, KBLK=kblk,
-        VBITS=vb, VBLK=vblk, KASYM=kasym, VASYM=vasym, BM=BM, BT=BT, num_warps=4, num_stages=1)
+        VBITS=vb, VBLK=vblk, KASYM=kasym, VASYM=vasym, BM=BM, BT=BT, num_warps=warps, num_stages=stages)
     return out
 
 
