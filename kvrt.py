@@ -2,8 +2,12 @@
 """
 kvrt.py - a real packed KV cache for Qwen3.5 in Hugging Face transformers (option 1 of the runtime plan).
 
-The full-attention layers keep their K/V as packed `lm` codes (3 or 4 bit Lloyd-Max codewords plus one FP8
-scale per block), plus a bf16 window: the first `sink` tokens and the last `recent`..`recent+evict` tokens.
+The full-attention layers keep their K/V as packed codes, plus a bf16 window: the first `sink` tokens and the
+last `recent`..`recent+evict` tokens. Two kinds of format:
+  lm<b>[_blk]   per token: b-bit Lloyd-Max codewords, one FP8 scale per `blk` channels of a token
+  taf<b>_<blk>  per channel (KIVI-style): b-bit uniform levels, an FP8 minimum and FP8 step per channel for
+                every group of `blk` tokens; tokens are packed only in whole groups, so the window holds
+                recent..recent+blk tokens
 Decode unpacks the packed part into a temporary bf16 tensor and runs normal attention (NOT fused, so it is
 slower than a bf16 cache; the point of this file is real memory and real accuracy).
 
@@ -27,11 +31,14 @@ import kvq_eval as Q
 
 # --------------------------------------------------------------------------- packing
 def parse_spec(s):
-    """'lm3' -> (3, 32), 'lm4_64' -> (4, 64)."""
+    """'lm3' -> (3, 32, False), 'lm4_64' -> (4, 64, False), 'taf3_128' -> (3, 128, True)."""
     m = re.fullmatch(r"lm([234])(?:_(\d+))?", s)
-    if not m:
-        raise ValueError(f"unsupported format {s!r}; use lm<2|3|4>[_<block>]")
-    return int(m.group(1)), int(m.group(2) or 32)
+    if m:
+        return int(m.group(1)), int(m.group(2) or 32), False
+    m = re.fullmatch(r"taf([234])_(\d+)", s)
+    if m:
+        return int(m.group(1)), int(m.group(2)), True
+    raise ValueError(f"unsupported format {s!r}; use lm<2|3|4>[_<block>] or taf<2|3|4>_<tokens>")
 
 
 def _codebook(bits, device):
@@ -67,8 +74,19 @@ def _unpack_codes(p, bits):
 
 
 def pack(x, spec):
-    """x [..., D] -> dict of uint8 tensors. Matches kvq_eval.fq_lm exactly after unpack."""
-    bits, blk = spec
+    """x [..., T, D] -> dict of uint8 tensors. Matches kvq_eval lm<b> / taf<b>_<blk> exactly after unpack.
+    taf needs T to be a multiple of the group size; "s" then holds [..., T/blk, 2 (min, step), D] FP8 bytes."""
+    bits, blk, asym = spec
+    if asym:
+        T, D = x.shape[-2:]
+        xs = x.float().reshape(*x.shape[:-2], T // blk, blk, D)
+        lo = xs.amin(-2, keepdim=True).clamp(-448, 448).to(torch.float8_e4m3fn)
+        st = ((xs.amax(-2, keepdim=True) - lo.float()) / (2 ** bits - 1)).clamp(max=448).to(torch.float8_e4m3fn)
+        stf = st.float()
+        safe = torch.where(stf > 0, stf, torch.ones_like(stf))
+        code = ((xs - lo.float()) / safe).round().clamp(0, 2 ** bits - 1).to(torch.uint8)
+        return {"q": _pack_codes(code.reshape(-1), bits), "s": torch.cat([lo, st], -2).view(torch.uint8).reshape(-1),
+                "shape": tuple(x.shape)}
     c, mids = _codebook(bits, x.device)
     xb = x.float().reshape(-1, blk)
     s = (xb.abs().amax(-1, keepdim=True) / c[-1]).clamp(max=448.0).to(torch.float8_e4m3fn)
@@ -79,7 +97,14 @@ def pack(x, spec):
 
 
 def unpack(p, spec, dtype=torch.bfloat16):
-    bits, blk = spec
+    bits, blk, asym = spec
+    if asym:
+        T, D = p["shape"][-2:]
+        lead = p["shape"][:-2]
+        code = _unpack_codes(p["q"], bits).float().reshape(*lead, T // blk, blk, D)
+        ls = p["s"].view(torch.float8_e4m3fn).float().reshape(*lead, T // blk, 2, D)
+        lo, st = ls[..., :1, :], ls[..., 1:, :]
+        return (code * torch.where(st > 0, st, torch.ones_like(st)) + lo).reshape(p["shape"]).to(dtype)
     c, _ = _codebook(bits, p["q"].device)
     code = _unpack_codes(p["q"], bits).long().reshape(-1, blk)
     s = p["s"].view(torch.float8_e4m3fn).float().reshape(-1, 1)
@@ -95,8 +120,10 @@ GROW = 4096  # packed buffers grow in steps of this many tokens
 
 
 def _row_bytes(spec, D):
-    bits, blk = spec
-    return D * bits // 8, D // blk
+    """Bytes per token row of codes, and per row of the scale buffer (lm: one row per token; taf: one row of
+    2*D bytes per group of blk tokens)."""
+    bits, blk, asym = spec
+    return D * bits // 8, (2 * D if asym else D // blk)
 
 
 class PackedMixin:
@@ -107,6 +134,8 @@ class PackedMixin:
     The bf16 part is one buffer [sink | window]: sn sink tokens (kept for good) followed by wn recent tokens."""
 
     def _init_packed(self, kspec, vspec, recent, sink, evict, fused=False):
+        self.unit = max([sp[1] for sp in (kspec, vspec) if sp[2]] or [1])  # taf: pack whole token groups only
+        evict = max(evict, self.unit)
         self.kspec, self.vspec, self.recent, self.sink_n, self.evict, self.fused = kspec, vspec, recent, sink, evict, fused
         self.n = 0
         self.nf = 0                   # tokens in packed storage
@@ -124,10 +153,12 @@ class PackedMixin:
         cap = ((need + GROW - 1) // GROW) * GROW
         rq, rs = _row_bytes(self.kspec, D)
         vq, vs = _row_bytes(self.vspec, D)
-        new = [torch.empty(B, H, cap, r, dtype=torch.uint8, device=k.device) for r in (rq, rs, vq, vs)]
+        rows = lambda sp, c: c // sp[1] if sp[2] else c  # taf scale rows: one per token group
+        shapes = ((cap, rq), (rows(self.kspec, cap), rs), (cap, vq), (rows(self.vspec, cap), vs))
+        new = [torch.empty(B, H, c, r, dtype=torch.uint8, device=k.device) for c, r in shapes]
         if self.cap:
             for n_, o_ in zip(new, (self.kq, self.ks, self.vq, self.vs)):
-                n_[:, :, :self.cap] = o_
+                n_[:, :, :o_.shape[2]] = o_
         self.kq, self.ks, self.vq, self.vs = new
         self.cap = cap
 
@@ -156,7 +187,8 @@ class PackedMixin:
         for buf, spec, q, s in ((self.bk, self.kspec, self.kq, self.ks), (self.bv, self.vspec, self.vq, self.vs)):
             p = pack(buf[:, :, lo:lo + e], spec)
             q[:, :, self.nf:self.nf + e] = p["q"].view(B, H, e, -1)
-            s[:, :, self.nf:self.nf + e] = p["s"].view(B, H, e, -1)
+            g = spec[1] if spec[2] else 1  # tokens per scale row
+            s[:, :, self.nf // g:(self.nf + e) // g] = p["s"].view(B, H, e // g, -1)
             tail = buf[:, :, lo + e:lo + self.wn].clone()
             buf[:, :, lo:lo + self.wn - e] = tail
         self.nf += e
@@ -169,7 +201,8 @@ class PackedMixin:
         """Dequantize the packed tokens to [1, Hkv, nf, D]."""
         B, H, _, rq = q.shape
         D = rq * 8 // spec[0]
-        p = {"q": q[:, :, :self.nf].contiguous().view(-1), "s": s[:, :, :self.nf].contiguous().view(-1), "shape": (B, H, self.nf, D)}
+        ns = self.nf // spec[1] if spec[2] else self.nf
+        p = {"q": q[:, :, :self.nf].contiguous().view(-1), "s": s[:, :, :ns].contiguous().view(-1), "shape": (B, H, self.nf, D)}
         return unpack(p, spec, dtype)
 
     def update(self, key_states, value_states, *args, **kwargs):
@@ -190,14 +223,14 @@ class PackedMixin:
         parts_v.append(self.bv[:, :, sn:sn + wn])
         out = torch.cat(parts_k, -2), torch.cat(parts_v, -2)
         if wn > self.recent + self.evict:
-            self._evict(wn - self.recent)
+            self._evict((wn - self.recent) // self.unit * self.unit)
         return out
 
     def after_fused(self):
         """Called by the fused attention once it has read the cache: now move old window tokens into packed storage."""
         self.skip = False
         if self.wn > self.recent + self.evict:
-            self._evict(self.wn - self.recent)
+            self._evict((self.wn - self.recent) // self.unit * self.unit)
 
     def get_seq_length(self):
         return self.n
@@ -248,7 +281,9 @@ def selftest():
     x = torch.randn(1, 2, 100, 256) * 3
     x[0, 0, 5] *= 30
     x[0, 1, 7] = 0
-    for name in ("lm2", "lm3", "lm3_16", "lm4", "lm4_16", "lm4_64"):
+    x = torch.cat([x, torch.randn(1, 2, 28, 256) - 2], 2)  # 128 tokens: whole taf groups of 32, 64 and 128
+    x[0, 1, :, 9] += 40  # an offset channel
+    for name in ("lm2", "lm3", "lm3_16", "lm4", "lm4_16", "lm4_64", "taf3_32", "taf3_128", "taf4_64", "taf2_128"):
         spec = parse_spec(name)
         p = pack(x, spec)
         same = torch.equal(unpack(p, spec, torch.float32), Q.FORMATS[name](x))
@@ -258,7 +293,8 @@ def selftest():
         print(f"{name:7s} exact={same} bits/value={bpv:.3f} (table {Q.BITS[name]:.3f})")
     # bf16 in and out
     xb = x.bfloat16()
-    ok &= torch.equal(unpack(pack(xb, (3, 32)), (3, 32)), Q.FORMATS["lm3"](xb))
+    ok &= torch.equal(unpack(pack(xb, (3, 32, False)), (3, 32, False)), Q.FORMATS["lm3"](xb))
+    ok &= torch.equal(unpack(pack(xb, (3, 128, True)), (3, 128, True)), Q.FORMATS["taf3_128"](xb))
 
     class L:  # a stand-in for a cache layer
         is_initialized = True
@@ -266,22 +302,26 @@ def selftest():
         def lazy_initialization(self, *a):
             pass
 
-    layer = L()
-    layer.__class__ = type("P", (PackedMixin, L), {})
-    layer._init_packed((3, 32), (4, 32), recent=8, sink=2, evict=4)
-    ks, vs, k_all, v_all = [], [], torch.randn(1, 2, 60, 64), torch.randn(1, 2, 60, 64)
-    pos = 0
-    for c in (7, 1, 1, 20, 1, 1, 1, 28):  # prefill-like chunks and decode steps
-        nfar = layer.nf  # tokens already packed before this call
-        k, v = layer.update(k_all[:, :, pos:pos + c], v_all[:, :, pos:pos + c])
-        pos += c
-        ok &= layer.get_seq_length() == pos and k.shape[-2] == pos and v.shape[-2] == pos
-        # the returned tokens: the last `c` and the sink are bf16-exact, the packed ones are the quantized values
-        ok &= torch.equal(k[..., -c:, :], k_all[:, :, pos - c:pos]) and torch.equal(k[..., :2, :], k_all[:, :, :2])
-        if nfar:
-            ok &= torch.equal(k[..., 2:2 + nfar, :], Q.FORMATS["lm3"](k_all[:, :, 2:2 + nfar]))
-            ok &= torch.equal(v[..., 2:2 + nfar, :], Q.FORMATS["lm4"](v_all[:, :, 2:2 + nfar]))
-    print("cache layer logic", "OK" if ok else "FAILED", f"| window held {layer.wn} tokens, {layer.nf} tokens packed")
+    taf8 = Q.along_tokens(lambda t: Q.fq_asym(t, 3, 8, torch.float8_e4m3fn), 8)
+    for kspec, vspec, fk, fv in (((3, 32, False), (4, 32, False), Q.FORMATS["lm3"], Q.FORMATS["lm4"]),
+                                 ((3, 8, True), (3, 8, True), taf8, taf8)):
+        layer = L()
+        layer.__class__ = type("P", (PackedMixin, L), {})
+        layer._init_packed(kspec, vspec, recent=8, sink=2, evict=4)
+        k_all, v_all = torch.randn(1, 2, 60, 64), torch.randn(1, 2, 60, 64) + 1
+        pos = 0
+        for c in (7, 1, 1, 20, 1, 1, 1, 28):  # prefill-like chunks and decode steps
+            nfar = layer.nf  # tokens already packed before this call
+            k, v = layer.update(k_all[:, :, pos:pos + c], v_all[:, :, pos:pos + c])
+            pos += c
+            ok &= layer.get_seq_length() == pos and k.shape[-2] == pos and v.shape[-2] == pos
+            ok &= nfar % layer.unit == 0
+            # the returned tokens: the last `c` and the sink are bf16-exact, the packed ones are the quantized values
+            ok &= torch.equal(k[..., -c:, :], k_all[:, :, pos - c:pos]) and torch.equal(k[..., :2, :], k_all[:, :, :2])
+            if nfar:
+                ok &= torch.equal(k[..., 2:2 + nfar, :], fk(k_all[:, :, 2:2 + nfar]))
+                ok &= torch.equal(v[..., 2:2 + nfar, :], fv(v_all[:, :, 2:2 + nfar]))
+        print("cache layer logic", kspec, "OK" if ok else "FAILED", f"| window held {layer.wn} tokens, {layer.nf} tokens packed")
     print("SELFTEST", "OK" if ok else "FAILED")
     return ok
 
