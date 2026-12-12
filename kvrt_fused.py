@@ -1,9 +1,9 @@
 """Fused attention over the packed cache of kvrt.py (Triton), batch size 1, causal.
 
 Decode (one query token): split-K over the packed tokens, the bf16 sink + window, then a log-sum-exp merge.
-Prefill chunks: one kernel per layer, a tile of query rows against the packed tokens and then the bf16 buffer.
-Packed codes and scales are dequantized in registers, so no bf16 copy of the cache (and no K/V expanded to the
-q heads) is ever built.
+Prefill chunks: the packed tokens are dequantized once per segment into a bounded bf16 scratch, then tiles of query
+rows attend each segment and finally the bf16 buffer.
+No full-length bf16 copy of the cache (and no K/V expanded to the q heads) is ever built.
 """
 import torch
 import triton
@@ -153,13 +153,48 @@ def _merge(PO, PM, PL, OUT, nslots, G: tl.constexpr, D: tl.constexpr, GP: tl.con
 
 
 @triton.jit
-def _prefill_attn(Q, KQ, KS, VQ, VS, CBK, CBV, BK, BV, OUT, nf, cap, nb, bcap, sn, wn, n, C, scale,
-                  G: tl.constexpr, D: tl.constexpr, KBITS: tl.constexpr, KBLK: tl.constexpr,
-                  VBITS: tl.constexpr, VBLK: tl.constexpr, KASYM: tl.constexpr, VASYM: tl.constexpr,
+def _dq_seg(KQ, KS, VQ, VS, CBK, CBV, SK, SV, t0, ns, cap, scap,
+            D: tl.constexpr, KBITS: tl.constexpr, KBLK: tl.constexpr, VBITS: tl.constexpr, VBLK: tl.constexpr,
+            KASYM: tl.constexpr, VASYM: tl.constexpr, BT: tl.constexpr):
+    """Dequantize packed tokens t0 .. t0+ns of kv head h into the bf16 scratch rows 0 .. ns."""
+    h = tl.program_id(0)
+    i = tl.program_id(1) * BT + tl.arange(0, BT)
+    tm = i < ns
+    t = t0 + i
+    d = tl.arange(0, D)
+    ROWKQ: tl.constexpr = D * KBITS // 8
+    ROWKS: tl.constexpr = 2 * D if KASYM else D // KBLK
+    ROWVQ: tl.constexpr = D * VBITS // 8
+    ROWVS: tl.constexpr = 2 * D if VASYM else D // VBLK
+    ks = KS + h * ((cap // KBLK) if KASYM else cap) * ROWKS
+    vs = VS + h * ((cap // VBLK) if VASYM else cap) * ROWVS
+    off = (h * scap + i[:, None]) * D + d[None, :]
+    k = _dq(KQ + h * cap * ROWKQ, ks, t, d, tm, CBK, ROWKQ, ROWKS, KBITS, KBLK, KASYM)
+    tl.store(SK + off, k.to(tl.bfloat16), mask=tm[:, None])
+    v = _dq(VQ + h * cap * ROWVQ, vs, t, d, tm, CBV, ROWVQ, ROWVS, VBITS, VBLK, VASYM)
+    tl.store(SV + off, v.to(tl.bfloat16), mask=tm[:, None])
+
+
+@triton.jit
+def _step(q, k, v, vis, m_i, l_i, acc, scale):
+    """One online-softmax update of rows q against a bf16 tile (k, v); vis masks what each row may see."""
+    s = tl.where(vis, tl.dot(q, tl.trans(k)) * scale, float("-inf"))
+    m_new = tl.maximum(m_i, tl.max(s, 1))
+    m_use = tl.where(m_new == float("-inf"), 0.0, m_new)  # rows with nothing visible yet stay at zero
+    p = tl.exp(s - m_use[:, None])
+    alpha = tl.exp(m_i - m_use)
+    return m_new, l_i * alpha + tl.sum(p, 1), acc * alpha[:, None] + tl.dot(p.to(tl.bfloat16), v)
+
+
+@triton.jit
+def _prefill_attn(Q, SK, SV, BK, BV, OUT, ACC, ML, ns, scap, nb, bcap, sn, wn, n, C, scale,
+                  G: tl.constexpr, D: tl.constexpr, FIRST: tl.constexpr, LAST: tl.constexpr,
                   BM: tl.constexpr, BT: tl.constexpr):
-    """A chunk of C query tokens (rows g*C + c of kv head h) against all packed tokens, then the bf16 buffer
-    [sink | window], which ends with the chunk itself. Causal by absolute position (n tokens in total; query c
-    sits at n - C + c): sink token t is at t, window token w at n - wn + w. One pass with online softmax."""
+    """A chunk of C query tokens (rows g*C + c of kv head h) against one dequantized segment of packed tokens
+    (ns rows of the bf16 scratch SK/SV; all older than the chunk, so visible to every query). Between segments
+    the online-softmax state (acc, max, sum) is kept in ACC/ML. The LAST launch also attends the bf16 buffer
+    [sink | window], which ends with the chunk itself, causal by absolute position (n tokens in total; query c
+    sits at n - C + c): sink token t is at t, window token w at n - wn + w; then it writes the output."""
     h = tl.program_id(0)
     r = tl.program_id(1) * BM + tl.arange(0, BM)
     rm = r < G * C
@@ -167,81 +202,79 @@ def _prefill_attn(Q, KQ, KS, VQ, VS, CBK, CBV, BK, BV, OUT, nf, cap, nb, bcap, s
     c = r % C
     d = tl.arange(0, D)
     q = tl.load(Q + ((h * G + g) * C + c)[:, None] * D + d[None, :], mask=rm[:, None], other=0.0)
-    ROWKQ: tl.constexpr = D * KBITS // 8
-    ROWKS: tl.constexpr = 2 * D if KASYM else D // KBLK
-    ROWVQ: tl.constexpr = D * VBITS // 8
-    ROWVS: tl.constexpr = 2 * D if VASYM else D // VBLK
-    kq = KQ + h * cap * ROWKQ
-    vq = VQ + h * cap * ROWVQ
-    if KASYM:
-        ks = KS + h * (cap // KBLK) * ROWKS
+    sr = h * G * C + r
+    if FIRST:
+        m_i = tl.full([BM], float("-inf"), tl.float32)
+        l_i = tl.zeros([BM], tl.float32)
+        acc = tl.zeros([BM, D], tl.float32)
     else:
-        ks = KS + h * cap * ROWKS
-    if VASYM:
-        vs = VS + h * (cap // VBLK) * ROWVS
+        m_i = tl.load(ML + sr, mask=rm, other=float("-inf"))
+        l_i = tl.load(ML + tl.num_programs(0) * G * C + sr, mask=rm, other=0.0)
+        acc = tl.load(ACC + sr[:, None] * D + d[None, :], mask=rm[:, None], other=0.0)
+    for start in range(0, ns, BT):
+        t = start + tl.arange(0, BT)
+        tm = t < ns
+        off = (h * scap + t[:, None]) * D + d[None, :]
+        k = tl.load(SK + off, mask=tm[:, None], other=0.0)
+        v = tl.load(SV + off, mask=tm[:, None], other=0.0)
+        m_i, l_i, acc = _step(q, k, v, tm[None, :], m_i, l_i, acc, scale)
+    if LAST:
+        for start in range(0, nb, BT):  # bf16 buffer: sink always visible, window causal
+            t = start + tl.arange(0, BT)
+            tm = t < nb
+            qa = n - C + c[:, None]
+            ta = tl.where(t[None, :] < sn, t[None, :], n - wn + (t[None, :] - sn))
+            off = (h * bcap + t[:, None]) * D + d[None, :]
+            k = tl.load(BK + off, mask=tm[:, None], other=0.0)
+            v = tl.load(BV + off, mask=tm[:, None], other=0.0)
+            m_i, l_i, acc = _step(q, k, v, tm[None, :] & (ta <= qa), m_i, l_i, acc, scale)
+        out = acc / l_i[:, None]
+        tl.store(OUT + (c * (G * tl.num_programs(0)) + h * G + g)[:, None] * D + d[None, :], out.to(tl.bfloat16),
+                 mask=rm[:, None])
     else:
-        vs = VS + h * cap * ROWVS
-    m_i = tl.full([BM], float("-inf"), tl.float32)
-    l_i = tl.zeros([BM], tl.float32)
-    acc = tl.zeros([BM, D], tl.float32)
-    for start in range(0, nf, BT):  # packed tokens: all older than the chunk, visible to every query
-        t = start + tl.arange(0, BT)
-        tm = t < nf
-        k = _dq(kq, ks, t, d, tm, CBK, ROWKQ, ROWKS, KBITS, KBLK, KASYM).to(tl.bfloat16)
-        s = tl.where(tm[None, :], tl.dot(q, tl.trans(k)) * scale, float("-inf"))
-        m_new = tl.maximum(m_i, tl.max(s, 1))
-        m_use = tl.where(m_new == float("-inf"), 0.0, m_new)  # rows with nothing visible yet stay at zero
-        p = tl.exp(s - m_use[:, None])
-        alpha = tl.exp(m_i - m_use)
-        l_i = l_i * alpha + tl.sum(p, 1)
-        v = _dq(vq, vs, t, d, tm, CBV, ROWVQ, ROWVS, VBITS, VBLK, VASYM).to(tl.bfloat16)
-        acc = acc * alpha[:, None] + tl.dot(p.to(tl.bfloat16), v)
-        m_i = m_new
-    for start in range(0, nb, BT):  # bf16 buffer: sink always visible, window causal
-        t = start + tl.arange(0, BT)
-        tm = t < nb
-        qa = n - C + c[:, None]
-        ta = tl.where(t[None, :] < sn, t[None, :], n - wn + (t[None, :] - sn))
-        vis = tm[None, :] & (ta <= qa)
-        off = (h * bcap + t[:, None]) * D + d[None, :]
-        k = tl.load(BK + off, mask=tm[:, None], other=0.0)
-        s = tl.where(vis, tl.dot(q, tl.trans(k)) * scale, float("-inf"))
-        m_new = tl.maximum(m_i, tl.max(s, 1))
-        m_use = tl.where(m_new == float("-inf"), 0.0, m_new)
-        p = tl.exp(s - m_use[:, None])
-        alpha = tl.exp(m_i - m_use)
-        l_i = l_i * alpha + tl.sum(p, 1)
-        v = tl.load(BV + off, mask=tm[:, None], other=0.0)
-        acc = acc * alpha[:, None] + tl.dot(p.to(tl.bfloat16), v)
-        m_i = m_new
-    out = acc / l_i[:, None]
-    tl.store(OUT + (c * (G * tl.num_programs(0)) + h * G + g)[:, None] * D + d[None, :], out.to(tl.bfloat16),
-             mask=rm[:, None])
+        tl.store(ML + sr, m_i, mask=rm)
+        tl.store(ML + tl.num_programs(0) * G * C + sr, l_i, mask=rm)
+        tl.store(ACC + sr[:, None] * D + d[None, :], acc, mask=rm[:, None])
 
 
-def fused_prefill(q, layer, scale, BM=64, BT=32, warps=None, stages=1):
-    """q [1, Hq, C, D] (the chunk just appended to `layer`) -> [1, C, Hq, D]. One launch per layer.
-    Tiles tuned on an RTX 3060 (2B shapes, chunk 512, 8k-64k packed): BM64 BT32 one stage; 8 warps when both
-    formats are lm, 4 when either is taf (results/kvrt/prefill_tiles.md). BM128 does not fit the 3060's shared memory."""
-    if warps is None:
-        warps = 4 if layer.kspec[2] or layer.vspec[2] else 8
+SEG = 4096     # packed tokens dequantized per prefill segment
+
+
+def fused_prefill(q, layer, scale, BM=64, BT=32, warps=4, stages=1, seg=SEG):
+    """q [1, Hq, C, D] (the chunk just appended to `layer`) -> [1, C, Hq, D].
+    Each segment of `seg` packed tokens is dequantized once into a bf16 scratch (2 * H * seg * D * 2 bytes),
+    then all query tiles read it, so no full-length bf16 copy is built and no tile repeats the dequantization.
+    Tiles: BM64 BT32 4 warps one stage (RTX 3060, 2B shapes); BM128 does not fit the 3060's shared memory."""
     _, Hq, C, D = q.shape
     H = layer.bk.shape[1]
     G = Hq // H
     assert q.shape[0] == 1
     qf = q.contiguous()
-    out = torch.empty(1, C, Hq, D, device=q.device, dtype=q.dtype)
-    kb, kblk, kasym = layer.kspec
-    vb, vblk, vasym = layer.vspec
     dev = q.device
-    kq = layer.kq if layer.kq is not None else qf  # no packed tokens yet: the packed loop does not run
-    ks = layer.ks if layer.ks is not None else qf
-    vq = layer.vq if layer.vq is not None else qf
-    vs = layer.vs if layer.vs is not None else qf
-    _prefill_attn[(H, triton.cdiv(G * C, BM))](
-        qf, kq, ks, vq, vs, _cb(kb, dev), _cb(vb, dev), layer.bk, layer.bv, out, layer.nf, layer.cap,
-        layer.sn + layer.wn, layer.bk.shape[2], layer.sn, layer.wn, layer.n, C, scale, G=G, D=D, KBITS=kb, KBLK=kblk,
-        VBITS=vb, VBLK=vblk, KASYM=kasym, VASYM=vasym, BM=BM, BT=BT, num_warps=warps, num_stages=stages)
+    out = torch.empty(1, C, Hq, D, device=dev, dtype=q.dtype)
+    nf = layer.nf
+    nseg = triton.cdiv(nf, seg)
+    scap = min(seg, nf)
+    sk = sv = acc = ml = qf  # dummies when unused
+    if nf:
+        kb, kblk, kasym = layer.kspec
+        vb, vblk, vasym = layer.vspec
+        sk = torch.empty(H, scap, D, device=dev, dtype=torch.bfloat16)
+        sv = torch.empty_like(sk)
+    if nseg > 1:
+        acc = torch.empty(Hq * C, D, device=dev, dtype=torch.float32)
+        ml = torch.empty(2, Hq * C, device=dev, dtype=torch.float32)
+    grid = (H, triton.cdiv(G * C, BM))
+    for i in range(max(nseg, 1)):
+        t0 = i * seg
+        ns = min(seg, nf - t0) if nf else 0
+        if ns:
+            _dq_seg[(H, triton.cdiv(ns, 32))](layer.kq, layer.ks, layer.vq, layer.vs, _cb(kb, dev), _cb(vb, dev),
+                                              sk, sv, t0, ns, layer.cap, scap, D=D, KBITS=kb, KBLK=kblk, VBITS=vb,
+                                              VBLK=vblk, KASYM=kasym, VASYM=vasym, BT=32, num_warps=4)
+        _prefill_attn[grid](qf, sk, sv, layer.bk, layer.bv, out, acc, ml, ns, scap, layer.sn + layer.wn,
+                            layer.bk.shape[2], layer.sn, layer.wn, layer.n, C, scale, G=G, D=D, FIRST=i == 0,
+                            LAST=i == max(nseg, 1) - 1, BM=BM, BT=BT, num_warps=warps, num_stages=stages)
     return out
 
 
@@ -360,7 +393,7 @@ def test():
             fl = layers[1]
             fl.update(K, V)
             if fl.skip:
-                out = (fused_prefill(q, fl, D ** -0.5) if C > 1 else fused_decode(q, fl, D ** -0.5)).float()
+                out = (fused_prefill(q, fl, D ** -0.5, seg=256) if C > 1 else fused_decode(q, fl, D ** -0.5)).float()
                 fl.after_fused()
             else:  # decode with nothing packed yet goes the unfused way
                 out = ref

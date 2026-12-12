@@ -126,7 +126,7 @@ Measured on the RTX 3060 (MiB above the weights, bf16 cache vs packed cache with
 
 - Against a bf16 path that avoids `repeat_kv` (`TRANSFORMERS_SDPA_FORCE_GQA=1`, prefill peak 899 MiB at 65536) the saving is 72.8%; what is left in the packed peak is the packed cache plus non-KV buffers both paths have.
 - Accuracy (8192 prefill in chunks of 64, then 256 decode steps): top-1 98.83%, KL 0.00285 (unfused prefill: 97.66%, 0.00269).
-- Prefill time at 65536: bf16 24.5 s, unfused packed 32.9 s, fused 27.5 s (12% slower than bf16) with the tuned tiles in `results/kvrt/prefill_tiles.md` (30.7 s before tuning). At short context the fixed non-KV buffers dominate, so the prefill saving is smaller.
+- Prefill time at 65536: bf16 24.5 s, unfused packed 32.9 s, fused 21.8 s (11% faster than bf16; 27.5 s before #102, 30.7 s before the tile tuning in `results/kvrt/prefill_tiles.md`). Each segment of 4096 packed tokens is dequantized once into a bf16 scratch (about 8 MiB) that all query tiles read; see `results/kvrt/prefill_dq.md`. At short context the fixed non-KV buffers dominate, so the prefill saving is smaller.
 
 ### Per-channel `taf` format in the runtime
 

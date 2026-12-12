@@ -1,0 +1,40 @@
+# Fused prefill: dequantize each packed segment once (#102)
+
+Before: every program of `_prefill_attn` (one per KV head and tile of 64 query rows) dequantized the whole packed cache for its own rows. A 512-token chunk on the 2B (4 q heads per KV head) repeated each packed tile's dequantization 32 times.
+
+Now `fused_prefill` walks the packed tokens in segments of `SEG = 4096`. For each segment it:
+
+1. runs `_dq_seg`, which dequantizes the segment once into a bf16 scratch of [H, 4096, D] for K and V (8 MiB on the 2B);
+2. runs `_prefill_attn` over that bf16 scratch with all query tiles, carrying the online-softmax state (acc, max, sum; 4 MiB fp32 for a 512 chunk) between segments.
+
+The last launch also attends the bf16 sink and window and writes the output. No full-length bf16 copy of the cache is built.
+
+## Kernel time per 512-token chunk at 64k (2B shapes, RTX 3060)
+
+| format K/V | stock SDPA (bf16, GQA, mask) | old (#101) | seg 2048 | **seg 4096** | seg 8192 | seg 16384 |
+|---|---|---|---|---|---|---|
+| taf3_128/taf3_128 | 27.83 ms | 40.42 ms | 26.37 | **25.67** | 25.31 | 25.14 |
+| lm3_16/lm4 | 27.70 ms | 50.83 ms | 26.95 | **25.66** | 25.35 | 25.18 |
+| extra memory during the call | | | +10 MiB | +14 MiB | +22 MiB | +38 MiB |
+
+The new and old outputs differ by at most 1.2e-4. 4096 is the default: it is within 2% of the larger segments for a little over half their scratch.
+
+## 2B end to end (`rt_2B_prefill_dq.log`), taf3_128 r256, MiB above the weights
+
+| context | prefill peak bf16 -> fused | prefill seconds bf16 / unfused / fused (before #102) |
+|---|---|---|
+| 8192 | 207.5 -> 91.0 | 1.69 / 1.86 / 1.67 (1.79) |
+| 32768 | 724.0 -> 153.2 | 9.11 / 11.30 / 8.41 (10.55) |
+| 65536 | 1412.5 -> 244.2 | 24.42 / 32.94 / 21.77 (27.5) |
+
+The prefill peak is unchanged: the extra 14 MiB during the attention call does not raise it.
+
+## Accuracy (`cmp_prefill_dq.log`)
+
+| comparison | top-1 | KL |
+|---|---|---|
+| unfused vs fused, 8192 prefill (chunks of 512) + 256 decode steps | 97.66% | 2.08e-3 (before #102: 97.66%, 2.02e-3) |
+| old vs new fused, same, chunks of 64 / 512 | 96.88% / 97.27% | 1.85e-3 / 1.84e-3 |
+| noise floor: bf16 cache, SDPA vs eager attention | 98.44% | 1.96e-3 |
+
+At the end of prefill (8192 and 32768 tokens), fused and unfused agree 100% on top-1.
