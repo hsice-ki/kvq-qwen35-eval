@@ -99,6 +99,14 @@ Rank 16, loss = KL to the original model, 4 x 2048 tokens per step.
 
 ## Learned equivalent channel scaling (`--smooth`)
 
+Training command (2B, from the old HANDOFF.md; run on gpu-server in `~/Desktop/kvq_qat`):
+
+```
+CUDA_VISIBLE_DEVICES=<3060 uuid> ../kvq/venv/bin/python kvq_qat.py \
+  --model ~/Desktop/models/Qwen3.5-2B-HF --fmt lm3_16/lm4 --recent 64 --sink 4 --targets "" --smooth \
+  --lr 1e-2 --steps 300 --seq-len 1024 --accum 8 --save runs/s.pt
+```
+
 Per-channel scales s on K and V that leave the bf16 model unchanged. K is stored as Q(k·s)/s, and q·k is unchanged because s folds into the `(1 + weight)` of k_norm and 1/s into q_norm. Those weights are shared across heads, so s is per head_dim channel, tied for each RoPE pair. V is stored as Q(v·s)/s, folding into the v_proj rows and o_proj columns. Only the codeword rounding and the FP8 rounding of the scale are straight-through, so s gets a gradient through each block's max (LSQ-style). After training the scales are folded into the weights, and evaluation runs on the folded model. The selftest checks the fold on a tiny random Qwen3.5 in fp32: the unquantized output changes by 1e-6, the quantized output by 7e-7.
 
 That gives about 4.6k parameters on 0.8B, trained with KL to the original model on mixed text: 300 steps, lr 1e-2, 4 x 2048 tokens per step (2B: 8 x 1024).

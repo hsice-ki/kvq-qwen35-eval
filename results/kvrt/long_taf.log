@@ -1,0 +1,15 @@
+Loading weights:   0%|          | 0/320 [00:00<?, ?it/s]Loading weights: 100%|██████████| 320/320 [00:00<00:00, 4664.48it/s]
+[transformers] Token indices sequence length is longer than the specified maximum sequence length for this model (315943 > 262144). Running this sequence through the model will result in indexing errors
+{'moby': 315943, 'wiki': 1616471}
+model /home/gpu-server/Desktop/models/Qwen3.5-2B-HF fmt taf3_128/taf3_128 r256 s4 decode 512
+/home/gpu-server/Desktop/kvq/venv/lib/python3.14/site-packages/triton/knobs.py:504: UserWarning: TRITON_DEFAULT_FP_FUSION is unset: defaulting to FP fusion ENABLED for backward compatibility in Triton 3.9. The default will change to DISABLED in Triton 3.10; set TRITON_DEFAULT_FP_FUSION=1 to keep fusion enabled or =0 to adopt the new default early and silence this warning.
+  warn_once(FP_FUSION_DEFAULT_WARNING)
+moby  off        0 ctx 131072  top-1  95.70%  KL 0.00526  (233 s)
+moby  off        0 ctx 262144  top-1  94.73%  KL 0.00552  (622 s)
+wiki  off        0 ctx 131072  top-1  98.05%  KL 0.00242  (231 s)
+wiki  off        0 ctx 262144  top-1  97.07%  KL 0.00384  (622 s)
+wiki  off  1200000 ctx 131072  top-1  96.88%  KL 0.00255  (231 s)
+wiki  off  1200000 ctx 262144  top-1  97.07%  KL 0.00576  (622 s)
+mean ctx 131072: top-1 96.88%  KL 0.00341  (3 windows x 512)
+mean ctx 262144: top-1 96.29%  KL 0.00504  (3 windows x 512)
+mean all: top-1 96.58%  KL 0.00422

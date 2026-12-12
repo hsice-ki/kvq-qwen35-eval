@@ -1,0 +1,39 @@
+"""Long-context accuracy: several windows at 128k/256k, fused packed cache vs bf16, D teacher-forced decode steps."""
+import argparse, time, torch
+import gc
+import kvrt, kvrt_fused
+from transformers import DynamicCache
+
+ap = argparse.ArgumentParser()
+ap.add_argument("--model"); ap.add_argument("--fmt"); ap.add_argument("--recent", type=int)
+ap.add_argument("--sink", type=int, default=4); ap.add_argument("--evict", type=int, default=16)
+ap.add_argument("--decode", type=int, default=512); ap.add_argument("--chunk", type=int, default=512)
+a = ap.parse_args()
+model, tok = kvrt.load(a.model, "cuda")
+texts = {"moby": open("moby.txt", encoding="utf-8", errors="ignore").read(),
+         "wiki": open("wikitext.txt", encoding="utf-8", errors="ignore").read()[:7_000_000]}
+ids = {k: tok(v, return_tensors="pt").input_ids for k, v in texts.items()}
+print({k: v.shape[1] for k, v in ids.items()}, flush=True)
+K, V = 131072, 262144
+wins = [("moby", 0, K), ("moby", 0, V), ("wiki", 0, K), ("wiki", 0, V), ("wiki", 1_200_000, K), ("wiki", 1_200_000, V)]
+kf, vf = a.fmt.split("/")
+print(f"model {a.model} fmt {a.fmt} r{a.recent} s{a.sink} decode {a.decode}", flush=True)
+rows = []
+for text, off, ctx in wins:
+    w = ids[text][:, off:off + ctx + a.decode]
+    assert w.shape[1] == ctx + a.decode, (text, off, ctx, w.shape)
+    t0 = time.time()
+    ref, _, _ = kvrt.run_once(model, w, ctx, a.decode, DynamicCache(config=model.config.get_text_config()), a.chunk, "cuda")
+    c = kvrt.make_cache(model, kf.split(":"), vf.split(":"), a.recent, a.sink, a.evict, fused=True)
+    h = kvrt_fused.Fused(model, c)
+    lp, mem, _ = kvrt.run_once(model, w, ctx, a.decode, c, a.chunk, "cuda")
+    h.remove(); del c
+    gc.collect(); torch.cuda.empty_cache()
+    m = kvrt.compare(ref, lp)
+    rows.append((ctx, m))
+    print(f"{text:5s} off {off:>8d} ctx {ctx:>6d}  top-1 {m['top1']:6.2f}%  KL {m['kl']:.5f}  ({time.time()-t0:.0f} s)", flush=True)
+for ctx in (K, V):
+    r = [m for c, m in rows if c == ctx]
+    print(f"mean ctx {ctx}: top-1 {sum(m['top1'] for m in r)/len(r):.2f}%  KL {sum(m['kl'] for m in r)/len(r):.5f}  ({len(r)} windows x {a.decode})")
+r = [m for _, m in rows]
+print(f"mean all: top-1 {sum(m['top1'] for m in r)/len(r):.2f}%  KL {sum(m['kl'] for m in r)/len(r):.5f}", flush=True)

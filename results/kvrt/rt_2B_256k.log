@@ -1,0 +1,19 @@
+<frozen site>:101: RuntimeWarning: Unexpected value in sys.prefix, expected /home/gpu-server/Desktop/kvq/venv, got /home/gpu-server/Desktop/kvq_pf/../kvq/venv
+<frozen site>:101: RuntimeWarning: Unexpected value in sys.exec_prefix, expected /home/gpu-server/Desktop/kvq/venv, got /home/gpu-server/Desktop/kvq_pf/../kvq/venv
+Loading weights:   0%|          | 0/320 [00:00<?, ?it/s]Loading weights: 100%|██████████| 320/320 [00:00<00:00, 4532.61it/s]
+[transformers] Token indices sequence length is longer than the specified maximum sequence length for this model (315943 > 262144). Running this sequence through the model will result in indexing errors
+/home/gpu-server/Desktop/kvq/venv/lib/python3.14/site-packages/triton/knobs.py:504: UserWarning: TRITON_DEFAULT_FP_FUSION is unset: defaulting to FP fusion ENABLED for backward compatibility in Triton 3.9. The default will change to DISABLED in Triton 3.10; set TRITON_DEFAULT_FP_FUSION=1 to keep fusion enabled or =0 to adopt the new default early and silence this warning.
+  warn_once(FP_FUSION_DEFAULT_WARNING)
+model /home/gpu-server/Desktop/models/Qwen3.5-2B-HF  weights 3589 MiB  fmt taf3_128/taf3_128 r256 s4 evict 16
+
+Accuracy vs bf16 cache: prefill 260000 tokens in chunks of 512, then 64 teacher-forced decode steps
+  packed  top-1 agreement 95.31%   KL 0.00920   decode 579.6 ms/token (bf16 58.9)
+  fused   top-1 agreement 93.75%   KL 0.00763   decode 80.0 ms/token (bf16 58.9)
+
+Memory (MiB above the weights; steady = after prefill, prefill peak and decode peak include temporaries)
+    ctx    cache  KV stored   steady prefill pk  decode pk  decode ms/tok  prefill s
+ 260000     bf16     3047.1   3066.2     5485.7     3320.3           71.2     254.42
+ 260000   packed      604.6    624.0     3555.4     2456.9          577.0     384.50
+ 260000    fused      604.6    623.9      862.8      633.0           57.5     294.10
+        packed saving      80.2%    79.6%      35.2%      26.0%
+        fused saving      80.2%    79.7%      84.3%      80.9%

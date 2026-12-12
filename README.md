@@ -130,6 +130,8 @@ Measured on the RTX 3060 (MiB above the weights, bf16 cache vs packed cache with
 
 ### Per-channel `taf` format in the runtime
 
+At 128k and 256k context (6 windows x 512 decode steps per setup), plain `taf3_128` r256 beats the trained kvsmooth `lm3_16/lm4` r64: top-1 96.29% against 95.12% at 262144 tokens, with 604.6 against 745.0 MiB stored (bf16 3047.1). See `results/kvrt/long_context.md`. Per-channel format search: `results/perchannel/findings.md`.
+
 `--fmt taf3_128/taf3_128`: per channel, 3-bit uniform levels with an FP8 minimum and FP8 step for every group of 128 tokens (KIVI-style, 3.125 bits per value). It needs no learned scales, so it runs on the plain models. Tokens are packed in whole groups of 128, so with `--recent 256` the bf16 window holds 256 to 384 tokens.
 
 ```
